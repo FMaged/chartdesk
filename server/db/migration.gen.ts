@@ -360,7 +360,7 @@ export const migrations = [
     ...(await import("./migration/20260920043340_remove-quote-source")).default,
     filename: "20260920043340_remove-quote-source.ts",
     checksum:
-      "87e5dbc1d27c77aee48233a00bb9ec550639b5bc4d35e1abca0d47564433d258",
+      "d22cf419875af76159bfb0c95b87bdda68ae5aefcd1261b23230758d3f95b8fa",
   },
   {
     ...(await import("./migration/20260921025826_chart-indicators")).default,
