@@ -1,0 +1,10 @@
+# Web
+
+Hosts the shared app and server as Chartdesk, a normal web app on one address.
+
+- `src/config.ts` is the only reader of the `CHARTDESK_*` settings. All are
+  optional; a wrong value stops the start with a message that names the setting.
+- The server has no login, so it listens only on this computer. Do not allow
+  other addresses before a login exists.
+- `src/credential-key.ts` owns the key that encrypts saved provider logins. The
+  file is private to its user, is never replaced, and its content is never logged.

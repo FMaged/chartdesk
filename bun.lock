@@ -312,6 +312,10 @@
         "zod": "4.3.6",
       },
     },
+    "platform/web": {
+      "name": "@openchart/web",
+      "version": "0.1.0",
+    },
     "server": {
       "name": "@openchart/server",
       "dependencies": {
@@ -1546,6 +1550,8 @@
     "@openchart/timeseries": ["@openchart/timeseries@workspace:common/timeseries"],
 
     "@openchart/utils": ["@openchart/utils@workspace:common/utils"],
+
+    "@openchart/web": ["@openchart/web@workspace:platform/web"],
 
     "@opentelemetry/api": ["@opentelemetry/api@1.9.0", "", {}, "sha512-3giAOQvZiH5F9bMlMiv8+GSPMeqg0dbaeo58/0SlA9sxSqZhnUtxzX9/2FzyhS9sWQf5S0GJE0AKBrFqjpeYcg=="],
 
