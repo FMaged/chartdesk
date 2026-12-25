@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Agent, setGlobalDispatcher } from "undici";
 
 import { readConfig } from "./config";
+import { installSampleContent } from "./onboarding/content";
 import { startServer } from "./server";
 
 // Node gives up on each address after 250 ms, less than a round trip to distant
@@ -17,6 +18,7 @@ setGlobalDispatcher(new Agent({ keepAliveTimeout: 30_000 }));
 
 async function main() {
   const config = readConfig(process.env);
+  await installSampleContent(config.home);
   // The build puts this program into dist/server, beside dist/ui and dist/docs.
   const server = await startServer({
     config,

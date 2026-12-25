@@ -7,6 +7,8 @@ Hosts the shared app and server as Chartdesk, a normal web app on one address.
 - `src/assets.ts` serves only built files. A missing file or API call never becomes
   the start page. It also sets the page's security policy.
 - `src/home-lock.ts` allows one server per home folder.
+- `src/ui.tsx` opens the shared app; `src/first-visit.ts` prepares a new browser first.
+- `src/onboarding/` is the sample content; read its README before changing it.
 - `src/config.ts` is the only reader of the `CHARTDESK_*` settings. All are
   optional; a wrong value stops the start with a message that names the setting.
 - The server has no login, so it listens only on this computer. Do not allow
