@@ -10,9 +10,7 @@
 - Layout's assistant-ui modelContext joins page contributors and Copilot.
   Contributors retain their state; Copilot captures context before submission.
   Conversation runtimes remain isolated.
-- `left-sidebar/` composes navigation, queried Dashboards/Alerts, Chats and the
-  footer: GitHub/Discord (`community-urls.ts`), or the restart
-  button once an update downloads.
+- `left-sidebar/` composes navigation, queried Dashboards/Alerts, and Chats.
   Section headings reuse creation actions and select timestamp sorting before
   pagination; `stores/sidebar.ts` persists only each section's display preference.
   Layout owns rename dialogs; FullPageAgent selects Sessions before submitting.

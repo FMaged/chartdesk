@@ -1,7 +1,6 @@
-// Purpose: Connect a new profile's agent and turn on notifications, introduce dashboards, chart controls, Agent-made indicators, agents and alerts through the content Desktop installs on first launch, then ask for a GitHub star and a Discord join back on the dashboard.
+// Purpose: Connect a new profile's agent, then introduce dashboards, chart controls, Agent-made indicators, agents and alerts through the content installed on first launch.
 import { lazy } from "react";
 
-import { communityUrls } from "@openchart/app/app/community-urls";
 import { OpenRouteAction } from "@openchart/app/app/trellis/actions";
 import { CardView, PageView } from "@openchart/app/app/trellis/views";
 import type { OnboardingWorkflow } from "@openchart/app/app/trellis/workflows";
@@ -11,35 +10,24 @@ import askAgentVideo from "./ask-agent.mp4";
 import chartControlsVideo from "./chart-controls.mp4";
 import drawingAlertVideo from "./drawing-alert.mp4";
 import selectExplainVideo from "./select-explain.mp4";
-import starGithubVideo from "./star-github.mp4";
 
 const dashboard = "/app/dashboards/dsh_88JOx0yX7TH65p";
 
 /**
- * The first-launch workflow: connecting Claude Code, Codex, Antigravity or Grok, turning on notifications, the Bitcoin dashboard with its chart controls
- * and an Agent-made indicator, the Agent thread behind it and the alert it set, then, back on the dashboard, an ask to star the repository and join Discord. Its IDs must match
+ * The first-launch workflow: connecting Claude Code, Codex, Antigravity or Grok, the Bitcoin dashboard with its chart controls
+ * and an Agent-made indicator, the Agent thread behind it and the alert it set. Its IDs must match
  * `platform/desktop/src/onboarding/content`, which starts it.
  * @example starterWorkflow.steps[2].action;
  */
 export const starterWorkflow = {
   steps: [
-    // Loaded on first launch only; Desktop's content test reads these steps without the pages' UI.
+    // Loaded on first launch only; Desktop's content test reads these steps without the page's UI.
     {
       countInProgress: false,
       view: new PageView(
         lazy(() =>
           import("./connect-agents-page").then((module) => ({
             default: module.ConnectAgentsPage,
-          })),
-        ),
-      ),
-    },
-    {
-      countInProgress: false,
-      view: new PageView(
-        lazy(() =>
-          import("./notifications-page").then((module) => ({
-            default: module.NotificationsPage,
           })),
         ),
       ),
@@ -83,18 +71,6 @@ export const starterWorkflow = {
         title: "Alerts put agents to work",
         body: "When an alert fires, you get a notification and the Agent starts researching on its own. Connect Codex or Claude Code so your agents can run.",
         video: drawingAlertVideo,
-      }),
-    },
-    {
-      action: new OpenRouteAction(dashboard),
-      view: new CardView({
-        title: "Star us on GitHub",
-        body: "If OpenChart helps your trading, a star on GitHub encourages us to build better tools for you. Join our Discord to share ideas and get help.",
-        video: starGithubVideo,
-        links: [
-          { label: "Open GitHub", url: communityUrls.github },
-          { label: "Join Discord", url: communityUrls.discord },
-        ],
       }),
     },
   ],

@@ -24,11 +24,9 @@ Onboarding workflows, defined as data and run by `OnboardingHost`.
   ends the workflow.
 - Product code never imports trellis, and trellis never reaches into
   product markup: it only follows routes. Pages may reuse product components;
-  the starter's agent page reuses Settings' native provider setup, and its
-  notification page asks AppHost to turn notifications on.
+  the starter's agent page reuses Settings' native provider setup.
 - `local:onboarding` stores device-local progress: the running workflow and its
   seen step indexes. Desktop starts `starter` for new profiles
   through onboarding `view.json`; its IDs are checked against that content.
-- Videos are square 720px faststart MP4s without audio, on #111111 or, for
-  macOS prompts, a dark wallpaper. The starter's chart films render from
+- Videos are square 720px faststart MP4s without audio, on #111111. The starter's chart films render from
   native captures in `starter/films/`; other videos are their own source.

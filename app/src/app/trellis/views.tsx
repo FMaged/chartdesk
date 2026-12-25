@@ -35,8 +35,6 @@ export type CardContent = {
   readonly body: string;
   /** Square, looping, muted demonstration shown above the text. */
   readonly video: string;
-  /** Web pages offered beside Next; they open in the browser and leave the card up. */
-  readonly links?: readonly { readonly label: string; readonly url: string }[];
 };
 
 const CornerCard = lazy(() =>

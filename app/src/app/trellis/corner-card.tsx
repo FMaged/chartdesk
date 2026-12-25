@@ -16,7 +16,7 @@ import "./corner-card.css";
 
 /**
  * The corner card for the shown step: a looping video above the explanation,
- * its web links, and Next (Done on the last step), which calls `onDone`.
+ * and Next (Done on the last step), which calls `onDone`.
  * @example <CornerCard card={card} {...viewProps} />
  */
 export function CornerCard({
@@ -53,21 +53,8 @@ export function CornerCard({
         <CardTitle id={titleId}>{card.title}</CardTitle>
         <CardDescription>{card.body}</CardDescription>
       </CardHeader>
-      <CardFooter className="justify-end gap-2 px-4">
-        {/* Desktop opens new windows in the browser. Links are the step's ask,
-            so they take the primary style and Next steps back. */}
-        {card.links?.map(({ label, url }) => (
-          <Button key={url} size="sm" asChild>
-            <a href={url} target="_blank" rel="noreferrer">
-              {label}
-            </a>
-          </Button>
-        ))}
-        <Button
-          size="sm"
-          variant={card.links ? "outline" : "default"}
-          onClick={onDone}
-        >
+      <CardFooter className="justify-end px-4">
+        <Button size="sm" onClick={onDone}>
           {last ? "Done" : "Next"}
         </Button>
       </CardFooter>

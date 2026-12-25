@@ -2,7 +2,6 @@
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarHeader,
   SidebarRail,
   SidebarTrigger,
@@ -13,8 +12,6 @@ import { NavMain } from "./nav-main";
 import { NavDashboards, type NavDashboardsProps } from "./nav-dashboards";
 import { NavAlerts } from "./nav-alerts";
 import type { AppTransport } from "@openchart/app/lib/transport/transport";
-import { UpdateButton, useUpdateReady } from "./update-button";
-import { CommunityLinks } from "./community-links";
 
 /** Keep application navigation outside the routed page. @example <LeftSidebar chats={chats} onCreateChat={newChat} dashboards={dashboards} onCreateDashboard={createDashboard} /> */
 export function LeftSidebar({
@@ -47,18 +44,7 @@ export function LeftSidebar({
         <NavAlerts transport={transport} />
         <NavChats {...chats} onCreate={onCreateChat} />
       </SidebarContent>
-      <SidebarFooter className="px-1">
-        <div className="flex items-center gap-0.5">
-          <FooterActions />
-        </div>
-      </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   );
-}
-
-/** A downloaded update takes the community links' place until it is installed. */
-function FooterActions() {
-  const release = useUpdateReady();
-  return release ? <UpdateButton release={release} /> : <CommunityLinks />;
 }

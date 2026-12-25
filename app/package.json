@@ -10,7 +10,6 @@
     "./app/trellis/workflows/starter/workflow": "./src/app/trellis/workflows/starter/workflow.ts",
     "./app/trellis/actions": "./src/app/trellis/actions.ts",
     "./app/trellis/views": "./src/app/trellis/views.tsx",
-    "./app/community-urls": "./src/app/community-urls.ts",
     "./feed": "./src/lib/feed/index.ts",
     "./lib/transport/transport": "./src/lib/transport/transport.ts",
     "./lib/agent/client": "./src/lib/agent/client.ts",

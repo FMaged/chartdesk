@@ -1,12 +1,6 @@
 // Purpose: Place each Settings section in the shared section frame with Config status.
 // The frame and rail live in app/section-page.
-import {
-  Bell,
-  Database,
-  Palette,
-  ScrollText,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Bell, Database, Palette, SlidersHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { SectionPage } from "@openchart/app/app/section-page";
@@ -20,7 +14,6 @@ export const settingsSections = [
   { path: "/app/settings/alerts", title: "Alerts", icon: Bell },
   { path: "/app/settings/models", title: "Models", icon: SlidersHorizontal },
   { path: "/app/settings/providers", title: "Data Providers", icon: Database },
-  { path: "/app/settings/changelog", title: "Changelog", icon: ScrollText },
 ] as const;
 
 /** The two Settings panes follow the persistent application sidebar. @example <SettingsPage title="Appearance" settings={settings}>{content}</SettingsPage> */

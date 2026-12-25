@@ -45,8 +45,6 @@ under `components/ui`; placement follows [AGENTS.md](AGENTS.md).
 - Reuse shared page frames, SidebarProvider and ResizableSidePanel. Their owners
   manage scrolling, collapse and resize state; consumers do not mirror it.
   Preserve drafts and panel width when hiding Copilot.
-- Updates never open a dialog: a downloaded update shows as a round
-  `indicator-blue` download action in the sidebar footer.
 - Widget toolbars float across the card's top edge without reserving layout space.
   Reveal them on hover/focus and keep them visible while a popup is open. Controls
   and content stay mounted; moving/resizing needs no separate Arrange mode.

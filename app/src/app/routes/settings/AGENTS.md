@@ -9,8 +9,6 @@
   configuration. Config remains backend truth.
 - Data Provider actions come from provider-owned access checks, including while
   disabled. Errors offer retry. Data access never offers a purchase.
-- Changelog uses Desktop-bundled AppHost entries; never fetch release notes.
-  Use a version/date rail and bullets in one settings Card.
 - Query hooks own reads and saves; page state holds only unsubmitted drafts.
   Keep Config, Integration credentials and model discovery separate.
 - Unknown/unavailable providers remain configurable. Never derive navigation

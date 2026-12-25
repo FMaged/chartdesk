@@ -116,12 +116,6 @@ export const createAppRouter = (
             Component: (await import("./routes/settings/models")).default,
           }),
         },
-        {
-          path: "settings/changelog",
-          lazy: async () => ({
-            Component: (await import("./routes/settings/changelog")).default,
-          }),
-        },
       ],
     },
     {

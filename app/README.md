@@ -44,7 +44,7 @@ Sidebar components receive callbacks through props.
 Layout mounts Copilot beside the routed page and sidebar. It is available on every
 page except full-page threads, preserving its Session and draft across navigation.
 The shared PageHeader places sidebar and Copilot controls consistently.
-LeftSidebar composes NavMain, NavChats, ThreadList, and a footer. Unimplemented sections
+LeftSidebar composes NavMain, NavChats and ThreadList. Unimplemented sections
 have no placeholder links. MSW remains in tests only; Helmet and template landing
 routes are removed from the product app.
 
