@@ -15,7 +15,7 @@ import {
   type FileTreeActions,
 } from "@openchart/app/features/workspace/components/file-tree";
 import { WorkspaceContext } from "@openchart/app/features/workspace/components/context";
-import { AppHostProvider } from "@openchart/app/lib/host/host";
+import { AppHostProvider, type AppHost } from "@openchart/app/lib/host/host";
 import { createTransport } from "@openchart/app/lib/transport/transport";
 import { testAppHost } from "@openchart/app/testing/test-utils";
 
@@ -31,6 +31,7 @@ function setup(
   paths: string[],
   directories: string[],
   actions: Partial<FileTreeActions> = {},
+  host: Partial<AppHost> = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -62,7 +63,7 @@ function setup(
           dark: false,
         }}
       >
-        <AppHostProvider value={testAppHost()}>
+        <AppHostProvider value={testAppHost(host)}>
           <FileTree
             workspace={{ id: "wsp_test", root: "/workspaces/default" }}
             dirty={new Set()}
@@ -179,7 +180,6 @@ test("folder rows add files without toggling, and menus target their own row", a
     "New folder",
     "Rename",
     "Copy path",
-    "Reveal in Finder",
     "Delete",
   ]);
   await user.click(screen.getByRole("menuitem", { name: "New folder" }));
@@ -187,13 +187,18 @@ test("folder rows add files without toggling, and menus target their own row", a
   await user.click(folder);
   const file = await row("main.tea");
   fireEvent.contextMenu(file);
-  expect(await menuItems()).toEqual([
-    "Rename",
-    "Copy path",
-    "Reveal in Finder",
-    "Delete",
-  ]);
+  expect(await menuItems()).toEqual(["Rename", "Copy path", "Delete"]);
   expect(open).not.toHaveBeenCalled();
+});
+
+test("rows offer Reveal in Finder when the host can do it", async () => {
+  const revealPath = vi.fn(async () => {});
+  const { user } = setup(["src/main.tea"], ["src"], {}, { revealPath });
+  fireEvent.contextMenu(await row("src"));
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Reveal in Finder" }),
+  );
+  expect(revealPath).toHaveBeenCalledExactlyOnceWith("/workspaces/default/src");
 });
 
 test("Quick Look previews a file beside its row, opens it, and toggles with Space", async () => {

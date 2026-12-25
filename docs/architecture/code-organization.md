@@ -117,8 +117,9 @@ Vite's build and test path resolvers read the root config directly, keeping
 alias resolution consistent with TypeScript.
 
 `platform/desktop` is the only application host. It owns Electron startup,
-preload, packaging, native operations and the server process. The app requires
-these operations through `AppHost`, keeping Electron imports in Desktop. App
+preload, packaging, native operations and the server process. The app takes
+these operations through `AppHost`, keeping Electron imports in Desktop.
+`openPath` and `revealPath` are optional; the UI hides what a host cannot do. App
 injects them once through `AppHostProvider`; consumers read `useAppHost()`.
 
 The [desktop package](desktop.md) hosts the full application server in an

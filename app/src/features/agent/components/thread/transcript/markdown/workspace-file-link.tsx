@@ -1,4 +1,4 @@
-// Purpose: Render local file chips and open them in the Workspace or the system's default app.
+// Purpose: Render local file chips and open them in the Workspace or, where the host can, the system's default app.
 import { useContext, type ReactNode } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -43,7 +43,8 @@ function localFile(href: string, root: string | undefined) {
 }
 
 /** Render local file chips; clicks resolve against the reply's persisted cwd and current index.
- * Indexed files navigate inside the app; other local files use the system's default application.
+ * Indexed files navigate inside the app; other local files use the system's default application,
+ * or report that they cannot be opened when the host has none.
  * Invalid paths and relative paths without a saved cwd remain plain text. Query failures never open externally.
  * @example <WorkspaceFileLink href="reports/note.md">Note</WorkspaceFileLink>
  */
@@ -82,6 +83,10 @@ export function WorkspaceFileLink({
             return openFile({ workspaceId: workspace.id, path: relativePath });
         }
       }
+      if (!openPath)
+        throw new Error(
+          "Only files in this chat’s workspace can be opened here.",
+        );
       await openPath(absolutePath);
     },
   });

@@ -48,8 +48,9 @@ Component-private hooks stay beside their component. Features never import each 
   Feed and Tea contracts may use Effect Schema; Feed caching may use Effect data utilities. Chart drawing style menus and Chart Explain
   may import only `Schema` from `effect` to decode shared drawing input. Other Effect APIs remain forbidden in components; additional
   Schema exceptions require an explicit owner rule and boundary check.
-- Desktop injects the required AppHost and account provider through bootstrap.
-  App shares native operations through AppHostProvider; consumers use useAppHost.
+- The host injects the required AppHost and account provider through bootstrap.
+  App shares host operations through AppHostProvider; consumers use useAppHost.
+  `openPath` and `revealPath` are optional: hide their actions when missing.
   Use `just desktop` and Computer Use for UI debugging; there is no browser entry.
   There is no sign-in; the account provider is the place for a future one.
   MSW is test-only.

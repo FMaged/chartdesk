@@ -49,18 +49,10 @@ export function renderWithToaster(ui: ReactElement, options?: RenderOptions) {
   });
 }
 
-/** A Desktop host with a cancelled folder picker, no changelog and no update; override per test. @example <AppHostProvider value={testAppHost({ changelog })}> */
+/** A browser host with a cancelled folder picker and no local file actions; override per test. @example <AppHostProvider value={testAppHost({ openPath })}> */
 export function testAppHost(overrides: Partial<AppHost> = {}): AppHost {
   return {
     pickDirectory: async () => null,
-    openPath: async () => {},
-    revealPath: async () => {},
-    changelog: [],
-    onUpdateReady: () => () => {},
-    restartToUpdate: async () => {},
-    openBilling: async () => {},
-    onBillingReturn: () => () => {},
-    enableNotifications: async () => {},
     ...overrides,
   };
 }

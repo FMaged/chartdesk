@@ -29,6 +29,7 @@ type Workspace = { id: string; root: string };
 /**
  * Scheme-style Workspace picker sized to its name. Registering a folder selects it;
  * Forget is offered only for non-default registrations and never deletes files.
+ * Reveal is offered only with `onReveal`.
  * @example <WorkspaceSwitcher workspaces={list} selected={id} onSelect={select} onForget={forget} onReveal={reveal} onCollapse={collapse} />
  */
 export function WorkspaceSwitcher({
@@ -45,7 +46,7 @@ export function WorkspaceSwitcher({
   defaultId?: string;
   onSelect: (workspaceId: string) => void;
   onForget: (workspace: Workspace) => void;
-  onReveal: () => void;
+  onReveal?: () => void;
   onCollapse: () => void;
 }) {
   const { transport } = useWorkspaceView();
@@ -90,9 +91,11 @@ export function WorkspaceSwitcher({
           ))}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={!selected} onSelect={onReveal}>
-          <FolderOpen /> Reveal in Finder
-        </DropdownMenuItem>
+        {onReveal ? (
+          <DropdownMenuItem disabled={!selected} onSelect={onReveal}>
+            <FolderOpen /> Reveal in Finder
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem onSelect={onCollapse}>
           <ListCollapse /> Collapse all
         </DropdownMenuItem>

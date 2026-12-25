@@ -146,7 +146,10 @@ function setup(
     workspaceId = "wsp_test",
     teaSessions = new Map(),
     extraActions = null,
+    browser = false,
   }: {
+    /** Render as in a browser, where the host cannot open or show local files. */
+    browser?: boolean;
     workspaceId?: string;
     teaSessions?: Map<string, unknown>;
     extraActions?: Parameters<typeof WorkspaceFileActions.Provider>[0]["value"];
@@ -174,10 +177,14 @@ function setup(
   const containerApi = { getPanel: vi.fn(), addPanel: vi.fn() };
   const saves = new Map<string, () => Promise<void>>();
   const openReference = vi.fn();
-  const host = testAppHost({
-    openPath: vi.fn(async () => {}),
-    revealPath: vi.fn(async () => {}),
-  });
+  const host = testAppHost(
+    browser
+      ? {}
+      : {
+          openPath: vi.fn(async () => {}),
+          revealPath: vi.fn(async () => {}),
+        },
+  );
   const view = render(
     <AppHostProvider value={host}>
       <QueryClientProvider client={client}>
@@ -684,6 +691,23 @@ test("bytes without a viewer offer the default app", async () => {
   cleanup();
 });
 
+test("in a browser, bytes without a viewer only say there is no preview", async () => {
+  const { cleanup } = setup(
+    {
+      entry: { path: "exports/archive.zip", hash: "zip-hash" },
+      mediaType: "application/octet-stream",
+      readOnly: false,
+      base64: "UEsDBAA=",
+    },
+    { browser: true },
+  );
+  expect(
+    await screen.findByText("No preview for this file type"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/default app/)).not.toBeInTheDocument();
+  cleanup();
+});
+
 test("Office files render read-only and fall back to the default app when parsing fails", async () => {
   const { cleanup } = setup({
     entry: { path: "positions.xlsx", hash: "xlsx-hash" },
@@ -832,6 +856,15 @@ test("Finder and default-app actions use the file's absolute path", async () => 
   expect(host.openPath).toHaveBeenCalledExactlyOnceWith(
     "/workspace/indicators/rsi.tea",
   );
+  cleanup();
+});
+
+test("in a browser, the file menu has no Finder or default-app action", async () => {
+  const { user, client, cleanup } = setup(disk("original", "notes.md"), {
+    browser: true,
+  });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(await menuItems(user)).toEqual(["Copy path", "Duplicate"]);
   cleanup();
 });
 

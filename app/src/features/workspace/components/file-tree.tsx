@@ -243,6 +243,7 @@ function rowActions(
   shell: ReturnType<typeof useWorkspaceShell>,
   rename: () => void,
 ): RowAction[] {
+  const { reveal } = shell;
   const shared: RowAction[] = [
     {
       label: "Rename",
@@ -255,11 +256,15 @@ function rowActions(
       icon: <Copy />,
       onSelect: () => shell.copy(entry.path),
     },
-    {
-      label: "Reveal in Finder",
-      icon: <FolderOpen />,
-      onSelect: () => shell.reveal(entry.path),
-    },
+    ...(reveal
+      ? [
+          {
+            label: "Reveal in Finder",
+            icon: <FolderOpen />,
+            onSelect: () => reveal(entry.path),
+          },
+        ]
+      : []),
     {
       label: "Delete",
       icon: <Trash2 />,

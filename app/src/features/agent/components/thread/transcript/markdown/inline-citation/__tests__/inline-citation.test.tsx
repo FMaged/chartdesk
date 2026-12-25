@@ -54,13 +54,14 @@ function harness(
   query = vi
     .fn()
     .mockResolvedValue({ title: "Page title", description: "Page summary" }),
+  browser = false,
 ) {
   const client = createQueryClient();
   clients.push(client);
   const iconQuery = vi.fn().mockResolvedValue(null);
   const openFile = vi.fn();
   const openPath = vi.fn().mockResolvedValue(undefined);
-  const appHost = testAppHost({ openPath });
+  const appHost = testAppHost(browser ? {} : { openPath });
   const workspaces = vi.fn().mockResolvedValue({
     items: [
       { id: "wsp_original", root: "/workspace" },
@@ -555,6 +556,20 @@ it.each(["registry error", "index error", "loading", "missing", "unavailable"])(
     expect(openFile).not.toHaveBeenCalled();
   },
 );
+
+it("in a browser, says that a file outside the workspace cannot be opened", async () => {
+  const { wrapper, openPath, openFile } = harness(undefined, true);
+  renderWithToaster(
+    <CitationMarkdown root="/workspace" text="[Report](/other/note.md)" />,
+    { wrapper },
+  );
+  await userEvent.click(screen.getByRole("button", { name: "file: note.md" }));
+  expect(
+    await findErrorToast("Only files in this chat’s workspace can be opened"),
+  ).toBeVisible();
+  expect(openPath).not.toHaveBeenCalled();
+  expect(openFile).not.toHaveBeenCalled();
+});
 
 it("reports a native open failure without retrying it", async () => {
   const { wrapper, openPath } = harness();

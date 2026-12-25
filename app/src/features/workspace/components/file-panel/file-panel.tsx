@@ -109,7 +109,7 @@ function decodeTextFile(file: {
  * Read-only view of a non-text read, shared by tabs and Quick Look: media through a
  * Blob URL revoked on change or unmount, Office files through OOXML (a failed parse
  * falls back to the default app until new bytes arrive), anything else an
- * Open in default app prompt. Audio and video pause while `visible` is false.
+ * Open in default app prompt where the host can do that. Audio and video pause while `visible` is false.
  * @example <FilePreview file={read} viewer="xlsx" workspaceId={id} path="book.xlsx" />
  */
 export function FilePreview({
@@ -228,7 +228,7 @@ function OfficePreview({
 
 function NoPreview({ workspaceId, path }: FilePanelParams) {
   const { transport } = useWorkspaceView();
-  const shell = useWorkspaceShell(
+  const { ready, opening, open } = useWorkspaceShell(
     useQuery(workspaceQueryOptions(transport, workspaceId)).data?.root,
   );
   return (
@@ -238,20 +238,24 @@ function NoPreview({ workspaceId, path }: FilePanelParams) {
           <FileQuestionMarkIcon aria-hidden="true" />
         </EmptyMedia>
         <EmptyTitle>No preview for this file type</EmptyTitle>
-        <EmptyDescription>
-          Open it with its default app instead.
-        </EmptyDescription>
+        {open ? (
+          <EmptyDescription>
+            Open it with its default app instead.
+          </EmptyDescription>
+        ) : null}
       </EmptyHeader>
-      <EmptyContent>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!shell.ready || shell.opening}
-          onClick={() => shell.open(path)}
-        >
-          Open in default app
-        </Button>
-      </EmptyContent>
+      {open ? (
+        <EmptyContent>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!ready || opening}
+            onClick={() => open(path)}
+          >
+            Open in default app
+          </Button>
+        </EmptyContent>
+      ) : null}
     </Empty>
   );
 }

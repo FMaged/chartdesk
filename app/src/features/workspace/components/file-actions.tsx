@@ -36,7 +36,7 @@ import { useWorkspaceView } from "./context";
  * `params` carries its live dirty/saving flags; the editor's save comes from the
  * view's `saves` registry by panel id, app actions render for `.tea` and Publish
  * for `.widget.tsx`. Copy,
- * duplicate (text only), Finder and default-app actions share one menu.
+ * duplicate (text only) and the host's Finder and default-app actions share one menu.
  * @example <FileActions api={api} params={params} onOpen={(path) => openWorkspaceFile(containerApi, workspaceId, path)} />
  */
 export function FileActions({
@@ -52,7 +52,7 @@ export function FileActions({
   const extraActions = useContext(WorkspaceFileActions);
   const queryClient = useQueryClient();
   const { workspaceId, path, dirty, saving } = params;
-  const shell = useWorkspaceShell(
+  const { ready, copy, reveal, open } = useWorkspaceShell(
     useQuery(workspaceQueryOptions(transport, workspaceId)).data?.root,
   );
   // Shares the panel's read, so these labels cost no extra request.
@@ -114,7 +114,7 @@ export function FileActions({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => shell.copy(path)}>
+          <DropdownMenuItem onSelect={() => copy(path)}>
             <CopyIcon /> Copy path
           </DropdownMenuItem>
           {/* Copies are written as text, so only text files can be duplicated. */}
@@ -127,18 +127,16 @@ export function FileActions({
               {file.readOnly ? "Duplicate to edit" : "Duplicate"}
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem
-            disabled={!shell.ready}
-            onSelect={() => shell.reveal(path)}
-          >
-            <FolderOpenIcon /> Reveal in Finder
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!shell.ready}
-            onSelect={() => shell.open(path)}
-          >
-            <ExternalLinkIcon /> Open in default app
-          </DropdownMenuItem>
+          {reveal ? (
+            <DropdownMenuItem disabled={!ready} onSelect={() => reveal(path)}>
+              <FolderOpenIcon /> Reveal in Finder
+            </DropdownMenuItem>
+          ) : null}
+          {open ? (
+            <DropdownMenuItem disabled={!ready} onSelect={() => open(path)}>
+              <ExternalLinkIcon /> Open in default app
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

@@ -778,6 +778,19 @@ test("the switcher reveals the workspace folder in Finder", async () => {
   );
 });
 
+test("the switcher has no Finder action in a browser", async () => {
+  const { user } = setup([], undefined, [], false, undefined, {
+    revealPath: undefined,
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Browse workspace: default" }),
+  );
+  await screen.findByRole("menuitem", { name: "Collapse all" });
+  expect(
+    screen.queryByRole("menuitem", { name: "Reveal in Finder" }),
+  ).not.toBeInTheDocument();
+});
+
 test("forget is offered only for non-default workspaces and closes only that workspace's tabs", async () => {
   const { user } = setup([], [defaultWorkspace, researchWorkspace]);
   const first = openPanel(researchWorkspace.id, "main.tea");

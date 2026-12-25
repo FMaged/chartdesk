@@ -321,7 +321,7 @@ function WorkspaceContents({
     setFocused(null);
   }
   const mutations = useWorkspaceFileMutations(transport, workspace?.id ?? "");
-  const shell = useWorkspaceShell(workspace?.root);
+  const { reveal } = useWorkspaceShell(workspace?.root);
   useAssistantContext({
     getContext: () =>
       JSON.stringify({
@@ -429,7 +429,7 @@ function WorkspaceContents({
             selected={workspace}
             defaultId={defaultWorkspace.data}
             onSelect={(id) => view.setState({ workspaceId: id })}
-            onReveal={() => shell.reveal("")}
+            onReveal={reveal && (() => reveal(""))}
             onCollapse={collapse}
             onForget={(selected) =>
               setRemoving({
