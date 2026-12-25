@@ -22,7 +22,6 @@ import type { AppTransport } from "@openchart/app/lib/transport/transport";
 const rpc = vi.hoisted(() => ({
   providers: { checkAccess: { query: vi.fn() }, refresh: { mutate: vi.fn() } },
   access: {
-    auth: { getState: { query: vi.fn() } },
     tradingview: {
       start: { mutate: vi.fn() },
       complete: { mutate: vi.fn() },
@@ -50,7 +49,6 @@ const preference = vi.hoisted(() => ({
   readError: null as Error | null,
 }));
 const navigate = vi.hoisted(() => vi.fn());
-const clerk = vi.hoisted(() => ({ openSignIn: vi.fn() }));
 const listeners = new Set<(frame: unknown) => void>();
 const transport = {
   rpc,
@@ -61,7 +59,6 @@ const transport = {
     },
   },
 };
-vi.mock("@clerk/react", () => ({ useClerk: () => clerk }));
 vi.mock("react-router", () => ({
   useOutletContext: () => ({ transport }),
   useNavigate: () => navigate,
@@ -107,7 +104,6 @@ beforeEach(() => {
     status: "complete",
   });
   rpc.access.tradingview.cancel.mutate.mockResolvedValue(undefined);
-  rpc.access.auth.getState.query.mockResolvedValue({ status: "signed-out" });
   rpc.providers.checkAccess.query.mockResolvedValue({ status: "granted" });
   rpc.providers.refresh.mutate.mockResolvedValue(undefined);
   rpc.access.integration.listIntegrations.query.mockResolvedValue([]);
@@ -277,11 +273,12 @@ test("a collapsed provider still reports a failed index once and offers retry", 
 });
 
 test.each([
+  ["sign-in", "Sign in"],
   ["subscribe", "Subscribe"],
   ["manage-subscription", "Manage subscription"],
 ])(
   "access requirement %s replaces the switch for any provider",
-  async (action) => {
+  async (action, label) => {
     rpc.providers.checkAccess.query.mockImplementation(
       async ({ providerId }) =>
         providerId === "binance"
@@ -294,7 +291,7 @@ test.each([
     ).toBeVisible();
     expect(navigate).not.toHaveBeenCalled();
     expect(
-      screen.queryByRole("button", { name: "Subscribe" }),
+      screen.queryByRole("button", { name: label }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("switch", { name: "Enable Binance" }),
@@ -305,36 +302,6 @@ test.each([
     expect(updateConfig).not.toHaveBeenCalled();
   },
 );
-
-test("sign-in opens Clerk's modal, and signing in rechecks access", async () => {
-  rpc.providers.checkAccess.query.mockImplementation(async ({ providerId }) =>
-    providerId === "yfinance"
-      ? { status: "required", action: "sign-in" }
-      : { status: "granted" },
-  );
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Sign in" }));
-  expect(clerk.openSignIn).toHaveBeenCalledOnce();
-  expect(navigate).not.toHaveBeenCalled();
-  expect(
-    screen.queryByRole("switch", { name: "Enable Yahoo Finance" }),
-  ).not.toBeInTheDocument();
-
-  rpc.access.auth.getState.query.mockResolvedValue({
-    status: "signed-in",
-    user: { id: "user_1" },
-  });
-  rpc.providers.checkAccess.query.mockResolvedValue({ status: "granted" });
-  act(() => {
-    for (const next of listeners)
-      next({ kind: "event", event: { type: "integration.updated" } });
-  });
-  expect(
-    await screen.findByRole("switch", { name: "Enable Yahoo Finance" }),
-  ).toBeChecked();
-  expect(rpc.providers.refresh.mutate).not.toHaveBeenCalled();
-  expect(updateConfig).not.toHaveBeenCalled();
-});
 
 test("access failures offer retry without inventing a subscription requirement", async () => {
   rpc.providers.checkAccess.query.mockImplementation(async ({ providerId }) => {

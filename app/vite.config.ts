@@ -29,7 +29,6 @@ export default defineConfig({
     dedupe: [
       "monaco-editor",
       "vscode",
-      "@clerk/react",
       "react",
       "react-dom",
       "@assistant-ui/core",

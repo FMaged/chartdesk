@@ -2,12 +2,10 @@
 // The frame and rail live in app/section-page.
 import {
   Bell,
-  CreditCard,
   Database,
   Palette,
   ScrollText,
   SlidersHorizontal,
-  UserRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -18,12 +16,6 @@ import type { useConfig } from "@openchart/app/hooks/use-config";
 
 /** UI navigation metadata; section names and ordering are not user configuration. */
 export const settingsSections = [
-  { path: "/app/settings/profile", title: "Profile", icon: UserRound },
-  {
-    path: "/app/settings/subscription",
-    title: "Subscription",
-    icon: CreditCard,
-  },
   { path: "/app/settings/interface", title: "Appearance", icon: Palette },
   { path: "/app/settings/alerts", title: "Alerts", icon: Bell },
   { path: "/app/settings/models", title: "Models", icon: SlidersHorizontal },

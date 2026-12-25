@@ -48,14 +48,11 @@ Component-private hooks stay beside their component. Features never import each 
   Feed and Tea contracts may use Effect Schema; Feed caching may use Effect data utilities. Chart drawing style menus and Chart Explain
   may import only `Schema` from `effect` to decode shared drawing input. Other Effect APIs remain forbidden in components; additional
   Schema exceptions require an explicit owner rule and boundary check.
-- Desktop injects the required AppHost and configured Clerk provider through bootstrap.
+- Desktop injects the required AppHost and account provider through bootstrap.
   App shares native operations through AppHostProvider; consumers use useAppHost.
   Use `just desktop` and Computer Use for UI debugging; there is no browser entry.
-  `features/account` owns
-  the sidebar Profile link, the Clerk sign-in modal button, read-only Clerk identity and local Auth handoff.
-  The workspace never waits for an account; a Clerk session's Cloud key handoff
-  finishes in the background, and Cloud consumers wait for the local account.
-  Native Clerk adapters stay in Desktop. MSW is test-only.
+  There is no sign-in; the account provider is the place for a future one.
+  MSW is test-only.
 - `lib/transport/transport.ts` owns the backend connection (origin, optional token), tRPC,
   SSE, and one shared HoseClient. Feed and Tea own only their requests/channels;
   app connection cleanup disconnects Hose. Tokens never reach

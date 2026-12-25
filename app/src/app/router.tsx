@@ -77,18 +77,6 @@ export const createAppRouter = (
           }),
         },
         {
-          path: "settings/profile",
-          lazy: async () => ({
-            Component: (await import("./routes/settings/profile")).default,
-          }),
-        },
-        {
-          path: "settings/subscription",
-          lazy: async () => ({
-            Component: (await import("./routes/settings/subscription")).default,
-          }),
-        },
-        {
           index: true,
           lazy: async () => ({
             Component: (

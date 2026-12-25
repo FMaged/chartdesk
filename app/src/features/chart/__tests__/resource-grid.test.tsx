@@ -37,7 +37,6 @@ import {
   type ChartPreferencesStore,
 } from "@openchart/app/lib/chart/preferences";
 import type { AppTransport } from "@openchart/app/lib/transport/transport";
-import { useUpsell } from "@openchart/app/lib/upsell/upsell";
 
 const mocks = vi.hoisted(() => ({
   inputs: new Map<string, MarketSeriesInput>(),
@@ -635,13 +634,8 @@ it.each([
   { source: "a free source", provider: "yfinance" },
   { source: "OpenChart Cloud", provider: "openchart" },
 ] as const)(
-  "on $source, unsupported intervals explain the limitation without an offer",
+  "on $source, unsupported intervals explain the limitation",
   async ({ provider }) => {
-    useUpsell.setState({
-      pending: undefined,
-      open: false,
-      lastShownAt: undefined,
-    });
     const resource: ChartResource = {
       id: defineId("cht", "Chart.ID").create(),
       dashboardId: "dsh_test",
@@ -683,7 +677,6 @@ it.each([
       "title",
       expect.stringContaining("doesn't provide 1m bars"),
     );
-    expect(useUpsell.getState().pending).toBeUndefined();
     expect(patch).not.toHaveBeenCalled();
   },
 );

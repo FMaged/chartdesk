@@ -6,12 +6,10 @@ import type {
 } from "@openchart/app/lib/transport/transport";
 import { Button } from "@openchart/app/components/ui/button";
 import { Switch } from "@openchart/app/components/ui/form/switch";
-import { SignInButton } from "@openchart/app/features/account/sign-in-button";
-import { useAccount } from "@openchart/app/features/account/use-account";
 
 const accessKey = ["provider-access"] as const;
 
-/** Recheck provider activation after billing refresh, then invalidate access reads.
+/** Recheck provider activation, then invalidate access reads.
  * @example const refresh = useRefreshProviderAccess(transport);
  */
 export function useRefreshProviderAccess(transport: AppTransport) {
@@ -24,7 +22,6 @@ export function useRefreshProviderAccess(transport: AppTransport) {
 }
 
 /** Access chooses the action; only a granted access check exposes the enabled preference.
- * Access is rechecked whenever the local account changes, e.g. after modal sign-in.
  * @example <ProviderAccessControl transport={transport} id="binance" name="Binance" enabled onChange={save} disabled={false} />
  */
 export function ProviderAccessControl({
@@ -43,10 +40,8 @@ export function ProviderAccessControl({
   onChange: (enabled: boolean) => void;
 }) {
   const refresh = useRefreshProviderAccess(transport);
-  const local = useAccount(transport).data;
-  const account = local?.status === "signed-in" ? local.user.id : null;
   const access = useQuery({
-    queryKey: [...accessKey, id, account],
+    queryKey: [...accessKey, id],
     queryFn: ({ signal }) =>
       transport.rpc.providers.checkAccess.query({ providerId: id }, { signal }),
     gcTime: 0,
@@ -72,9 +67,7 @@ export function ProviderAccessControl({
       </Button>
     );
   if (access.data.status === "required")
-    return access.data.action === "sign-in" ? (
-      <SignInButton />
-    ) : (
+    return (
       <span role="status" className="text-xs text-muted-foreground">
         Access to {name} is unavailable.
       </span>

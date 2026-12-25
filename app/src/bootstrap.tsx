@@ -12,8 +12,8 @@ import type { AppHost } from "./lib/host/host";
 
 /**
  * Mounts the application into its HTML root. Desktop supplies the backend
- * connection, configured Clerk provider and native operations. The workspace
- * opens only after sign-in. Throws when the HTML root is missing.
+ * connection, account provider and native operations. An account provider that
+ * renders only its children means no sign-in. Throws when the HTML root is missing.
  * @example bootstrap(connection, AccountProvider, host);
  */
 export function bootstrap(

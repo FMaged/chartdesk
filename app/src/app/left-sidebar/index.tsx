@@ -7,7 +7,6 @@ import {
   SidebarRail,
   SidebarTrigger,
 } from "@openchart/app/components/ui/sidebar";
-import { AccountButton } from "@openchart/app/features/account/account-button";
 
 import { NavChats, type NavChatsProps } from "./nav-chats";
 import { NavMain } from "./nav-main";
@@ -49,15 +48,17 @@ export function LeftSidebar({
         <NavChats {...chats} onCreate={onCreateChat} />
       </SidebarContent>
       <SidebarFooter className="px-1">
-        <AccountButton actions={<AccountActions />} />
+        <div className="flex items-center gap-0.5">
+          <FooterActions />
+        </div>
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   );
 }
 
-/** A downloaded update takes the community links' place on the account row until it is installed. */
-function AccountActions() {
+/** A downloaded update takes the community links' place until it is installed. */
+function FooterActions() {
   const release = useUpdateReady();
   return release ? <UpdateButton release={release} /> : <CommunityLinks />;
 }

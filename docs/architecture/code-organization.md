@@ -124,8 +124,8 @@ injects them once through `AppHostProvider`; consumers read `useAppHost()`.
 The [desktop package](desktop.md) hosts the full application server in an
 Electron utility process: one SQLite runtime per application, a per-run token
 guarding the loopback API, and a safeStorage-protected credential key handed to
-the backend. The shared app requires a host-supplied Clerk provider and opens the workspace
-signed in or out; Desktop owns the native Clerk bridge.
+the backend. The shared app has no sign-in; the host-supplied account
+provider is the place for a future one.
 [Access](access.md) owns account state and durable credentials; OpenChartClient obtains keys through Integration. `server/runtime.ts`
 composes one OpenChart Provider client and injects its reset callback into Auth.
 Auth owns account credential writes and the subsequent cleanup, within its serialized,
@@ -203,8 +203,8 @@ existing reads still own labels and Chart-to-Dashboard resolution.
 
 Local application development uses `just desktop`, with renderer HMR inside
 Electron. Interactive debugging and verification use Computer Use in the Desktop
-window. There is no standalone browser entry or Vite backend proxy. Desktop
-supplies the Clerk provider; sign-in uses Clerk's modal.
+window. There is no standalone browser entry or Vite backend proxy. There
+is no sign-in.
 
 `server/index.ts` owns HTTP/Hose composition and the root router. It mounts
 `resources`, `feed`, `access`, `events`, `agent`, `config`, `models`, and `workspace`.

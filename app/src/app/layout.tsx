@@ -6,7 +6,7 @@ import {
   AuiProvider,
   ModelContextClient,
 } from "@assistant-ui/react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Outlet, useMatch, useNavigate, useParams } from "react-router";
 
 import { useBackendConnection } from "@openchart/app/app/connection/use-backend-connection";
@@ -26,7 +26,6 @@ import { RenameSessionDialog } from "@openchart/app/features/agent/components/se
 import { useAgent } from "@openchart/app/lib/agent/use-agent";
 import { AgentProvider } from "@openchart/app/lib/agent/provider";
 import { DashboardActionDialog } from "@openchart/app/features/dashboard/dashboard-action-dialog";
-import { AccountConnectionProvider } from "@openchart/app/features/account/account-connection";
 import { useKeyboardShortcut } from "@openchart/app/hooks/use-keyboard-shortcut";
 import { UnsavedChangesProvider } from "@openchart/app/lib/unsaved-changes/unsaved-changes";
 import { WorkspaceFileNavigation } from "@openchart/app/lib/workspace/workspace";
@@ -36,8 +35,6 @@ import type {
   AppTransport,
   BackendConnection,
 } from "@openchart/app/lib/transport/transport";
-
-import { useAppHost } from "@openchart/app/lib/host/host";
 
 import { LeftSidebar } from "./left-sidebar";
 import { usePineConversionOnboarding } from "./onboarding";
@@ -73,16 +70,8 @@ function AppLayoutContent({
   const [renamingSession, setRenamingSession] = useState<ListedSession>();
   const { sessionId: activeSessionID } = useParams();
   const navigate = useNavigate();
-  const host = useAppHost();
   const onOpenIndicators = usePineConversionOnboarding(transport);
   const onboarding = useOnboardingProgress((state) => state.workflow);
-  useEffect(
-    () =>
-      host.onBillingReturn(() => {
-        void navigate("/app/settings/subscription");
-      }),
-    [host, navigate],
-  );
   const { isMobile, setOpenMobile } = useSidebar();
   const pageHidden = copilotVisible && isMobile;
 
@@ -228,14 +217,12 @@ export function AppLayout({
               transport={services.transport}
               initialTheme={initialTheme}
             />
-            <AccountConnectionProvider transport={services.transport}>
-              <AppLayoutContent
-                key={attempt}
-                transport={services.transport}
-                connectionError={connectionError}
-                reconnect={reconnect}
-              />
-            </AccountConnectionProvider>
+            <AppLayoutContent
+              key={attempt}
+              transport={services.transport}
+              connectionError={connectionError}
+              reconnect={reconnect}
+            />
           </TeaClientContext.Provider>
         ) : (
           <p className="m-auto text-sm text-muted-foreground" role="status">

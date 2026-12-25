@@ -15,7 +15,7 @@ const links = [
   { label: "GitHub", url: communityUrls.github, Mark: GitHubMark },
 ];
 
-/** Solid brand links that open in the system browser; Desktop routes new windows outside the app. @example <AccountButton actions={<CommunityLinks />} /> */
+/** Solid brand links that open in the system browser; Desktop routes new windows outside the app. @example <CommunityLinks /> */
 export function CommunityLinks() {
   return links.map(({ label, url, Mark }) => (
     <Tooltip key={label}>

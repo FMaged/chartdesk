@@ -44,16 +44,6 @@ import { workspaceQueryKeys } from "@openchart/app/lib/workspace/workspace";
 
 const rpc = vi.hoisted(() => ({
   feed: { version: { query: vi.fn().mockResolvedValue("test") } },
-  access: {
-    auth: {
-      getState: { query: vi.fn() },
-      logout: { mutate: vi.fn() },
-    },
-    billing: {
-      getSubscription: { query: vi.fn() },
-      getAccess: { query: vi.fn() },
-    },
-  },
   events: { subscribe: { subscribe: vi.fn() } },
   monitoring: { status: { query: vi.fn().mockResolvedValue([]) } },
   proactive: { promptSuggestions: { query: vi.fn().mockResolvedValue([]) } },
@@ -126,30 +116,6 @@ const rpc = vi.hoisted(() => ({
     prompt: { mutate: vi.fn() },
   },
 }));
-const clerk = vi.hoisted(() => ({
-  signOut: vi.fn(),
-  openSignIn: vi.fn(),
-  signedIn: true,
-  // The session handoff reads the SDK user from the Clerk object itself.
-  get user() {
-    return this.signedIn ? { id: "user_1" } : null;
-  },
-}));
-vi.mock("@clerk/react", () => ({
-  useUser: () => ({
-    isLoaded: true,
-    user: clerk.signedIn
-      ? {
-          id: "user_1",
-          fullName: "Test User",
-          primaryEmailAddress: { emailAddress: "test@example.com" },
-        }
-      : null,
-  }),
-  useSession: () => ({ session: clerk.signedIn ? { id: "session_1" } : null }),
-  useClerk: () => clerk,
-  UserAvatar: () => null,
-}));
 vi.mock("@trpc/client", async (original) => ({
   ...(await original<typeof import("@trpc/client")>()),
   createTRPCClient: () => rpc,
@@ -190,28 +156,10 @@ afterEach(() => {
   for (const dispose of disposals.splice(0)) dispose();
   window.history.replaceState({}, "", "/app");
   vi.clearAllMocks();
-  clerk.signedIn = true;
 });
 
 function backend() {
-  rpc.access.auth.getState.query.mockResolvedValue({
-    status: "signed-in",
-    user: { id: "user_1" },
-  });
-  rpc.access.billing.getSubscription.query.mockResolvedValue({
-    status: "active",
-    planId: "openchart",
-    interval: "month",
-    currentPeriodStart: "2026-10-01T12:00:00.000Z",
-    currentPeriodEnd: "2026-10-31T12:00:00.000Z",
-    cancelAtPeriodEnd: false,
-    cancelAt: null,
-  });
   rpc.workspace.watch.subscribe.mockReturnValue({ unsubscribe: vi.fn() });
-  rpc.access.billing.getAccess.query.mockResolvedValue({
-    canAccess: true,
-    complimentaryAccessUntil: null,
-  });
   rpc.workspace.listDirectory.query.mockImplementation(async (input) => {
     const snapshot = await rpc.workspace.listTree.query(input);
     return {
@@ -1423,9 +1371,9 @@ test("layout keeps Copilot selection and draft across pages and hides it on full
   expect(copilot).toBeVisible();
   expect(draft).toHaveTextContent("Keep this draft across pages");
   await user.click(screen.getByRole("button", { name: "Close Copilot" }));
-  await user.click(screen.getByRole("link", { name: "Profile" }));
-  await screen.findByRole("heading", { name: "Profile" });
-  const toggle = screen.getByRole("button", { name: "Toggle Copilot" });
+  await user.click(screen.getByRole("link", { name: "Schedule" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/app/schedule"));
+  const toggle = await screen.findByRole("button", { name: "Toggle Copilot" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   await user.click(toggle);
   expect(copilot).toBeVisible();
@@ -3367,77 +3315,6 @@ test("chat can retry failed Config reads and settings shows its own error only",
   expect(
     screen.queryByRole("button", { name: "Retry settings" }),
   ).not.toBeInTheDocument();
-});
-
-test("signed-out users use the workspace and sign in through Clerk's modal", async () => {
-  backend();
-  clerk.signedIn = false;
-  rpc.access.auth.getState.query.mockResolvedValue({ status: "signed-out" });
-  const view = renderWorkspace();
-  disposals.push(() => view.unmount());
-  const user = userEvent.setup();
-  expect(
-    await screen.findByRole("textbox", { name: "Message" }),
-  ).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Sign in" }));
-  expect(clerk.openSignIn).toHaveBeenCalledOnce();
-  expect(window.location.pathname).toBe("/app");
-});
-
-test("Profile is read-only, independent of Config, and sign-out ends the Clerk session first", async () => {
-  backend();
-  rpc.config.get.query.mockRejectedValue(new Error("settings unavailable"));
-  rpc.access.auth.logout.mutate.mockImplementation(async () => {
-    rpc.access.auth.getState.query.mockResolvedValue({ status: "signed-out" });
-  });
-  clerk.signOut
-    .mockRejectedValueOnce(new Error("Clerk unavailable"))
-    .mockImplementation(async () => {
-      clerk.signedIn = false;
-    });
-  const view = renderWorkspace();
-  disposals.push(() => view.unmount());
-  const user = userEvent.setup();
-  await user.click(await screen.findByRole("link", { name: "Test User" }));
-  expect(
-    await screen.findByRole("heading", { name: "Profile" }),
-  ).toBeInTheDocument();
-  expect(window.location.pathname).toBe("/app/settings/profile");
-  expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.queryByText("Security")).not.toBeInTheDocument();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-  const profile = within(
-    screen.getByRole("region", { name: "Profile settings" }),
-  );
-  expect(profile.getByText("Test User")).toBeInTheDocument();
-  expect(profile.getByText("test@example.com")).toBeInTheDocument();
-  expect(profile.queryByRole("textbox")).not.toBeInTheDocument();
-  await user.click(
-    profile.getByRole("button", { name: "Sign out of OpenChart" }),
-  );
-  expect(await findErrorToast("Couldn’t finish signing out")).toHaveTextContent(
-    "Couldn’t finish signing out",
-  );
-  expect(rpc.access.auth.logout.mutate).not.toHaveBeenCalled();
-  await user.click(
-    within(
-      await screen.findByRole("region", { name: "Profile settings" }),
-    ).getByRole("button", { name: "Sign out of OpenChart" }),
-  );
-  expect(
-    within(
-      await screen.findByRole("region", { name: "Profile settings" }),
-    ).getByRole("button", { name: "Sign in" }),
-  ).toBeInTheDocument();
-  expect(clerk.signOut).toHaveBeenCalledTimes(2);
-  await waitFor(() =>
-    expect(rpc.access.auth.logout.mutate).toHaveBeenCalledOnce(),
-  );
-  expect(rpc.config.update.mutate).not.toHaveBeenCalled();
 });
 
 test("branches via the canonical reply ID, retries failure, refreshes the directory and restores the new URL", async () => {

@@ -1,8 +1,7 @@
 # Composition
 
-- Bootstrap supplies BackendConnection, AppHost and Clerk. `connection/` owns
+- Bootstrap supplies BackendConnection, AppHost and an account provider. `connection/` owns
   transport, reconnect and subscription cleanup; Layout keys consumers by attempt.
-  AccountConnectionProvider wraps the workspace, which opens signed in or out.
   AppHostProvider supplies native operations. Route changes detach observations
   without cancelling execution; the last subscriber closes SSE.
 - Layout retains LeftSidebar, SidebarInset/Outlet and CopilotAgent. It owns
@@ -12,7 +11,7 @@
   Contributors retain their state; Copilot captures context before submission.
   Conversation runtimes remain isolated.
 - `left-sidebar/` composes navigation, queried Dashboards/Alerts, Chats and the
-  AccountButton row: GitHub/Discord (`community-urls.ts`), or the restart
+  footer: GitHub/Discord (`community-urls.ts`), or the restart
   button once an update downloads.
   Section headings reuse creation actions and select timestamp sorting before
   pagination; `stores/sidebar.ts` persists only each section's display preference.

@@ -27,13 +27,8 @@ across rebuilds.
 Models come from the existing provider discovery and local authentication. An
 empty model list disables sending; this app does not configure or fake providers.
 
-`.env.development` provides the
-public Clerk test key and `.env.production` the live key for release builds;
-`VITE_APP_CLERK_PUBLISHABLE_KEY` can override either.
-Desktop starts the complete application server in a utility process and supplies
-the required native operations and Clerk provider. Signed-out users
-can use the workspace without a login gate. See the [desktop runtime](../docs/architecture/desktop.md)
-for desktop Clerk configuration.
+The host starts the complete application server and supplies the required native
+operations and an account provider. There is no sign-in.
 
 ## Application layout
 
@@ -49,7 +44,7 @@ Sidebar components receive callbacks through props.
 Layout mounts Copilot beside the routed page and sidebar. It is available on every
 page except full-page threads, preserving its Session and draft across navigation.
 The shared PageHeader places sidebar and Copilot controls consistently.
-LeftSidebar composes NavMain, NavChats, ThreadList, and AccountButton. Unimplemented sections
+LeftSidebar composes NavMain, NavChats, ThreadList, and a footer. Unimplemented sections
 have no placeholder links. MSW remains in tests only; Helmet and template landing
 routes are removed from the product app.
 

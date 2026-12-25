@@ -13,11 +13,9 @@ blob-report/
 .vite/
 .cache/
 
-# Credentials and machine-local state. Only Clerk's public build keys are tracked.
+# Credentials and machine-local state.
 .env
 .env.*
-!app/.env.development
-!app/.env.production
 .npmrc
 .mcp.json
 dev.json

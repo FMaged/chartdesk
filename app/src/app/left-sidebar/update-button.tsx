@@ -23,7 +23,7 @@ export function useUpdateReady() {
   return release;
 }
 
-/** Restarts through the normal Quit path to install a downloaded `release`. @example <AccountButton actions={<UpdateButton release="OpenChart 0.1.10" />} /> */
+/** Restarts through the normal Quit path to install a downloaded `release`. @example <UpdateButton release="OpenChart 0.1.10" /> */
 export function UpdateButton({ release }: { release: string }) {
   const { restartToUpdate } = useAppHost();
   const label = `Restart to install ${release}`;
