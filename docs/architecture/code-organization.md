@@ -116,7 +116,8 @@ for its array APIs; this does not require a different compilation target.
 Vite's build and test path resolvers read the root config directly, keeping
 alias resolution consistent with TypeScript.
 
-`platform/desktop` is the only application host. It owns Electron startup,
+`platform/web` hosts the app and server as one web server on this computer; see
+its AGENTS.md. `platform/desktop` is kept for reference. It owns Electron startup,
 preload, packaging, native operations and the server process. The app takes
 these operations through `AppHost`, keeping Electron imports in Desktop.
 `openPath` and `revealPath` are optional; the UI hides what a host cannot do. App

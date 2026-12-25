@@ -10,5 +10,16 @@
     "check": "tsc -p tsconfig.json && vitest run",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@openchart/hose": "workspace:*",
+    "@openchart/server": "workspace:*",
+    "undici": "7.29.1"
+  },
+  "devDependencies": {
+    "@trpc/client": "^11.18.0",
+    "effect": "4.0.0-rc.112",
+    "ws": "^8.18.3",
+    "@types/ws": "^8.18.1"
   }
 }

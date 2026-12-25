@@ -315,6 +315,17 @@
     "platform/web": {
       "name": "@openchart/web",
       "version": "0.1.0",
+      "dependencies": {
+        "@openchart/hose": "workspace:*",
+        "@openchart/server": "workspace:*",
+        "undici": "7.29.1",
+      },
+      "devDependencies": {
+        "@trpc/client": "^11.18.0",
+        "@types/ws": "^8.18.1",
+        "effect": "4.0.0-rc.112",
+        "ws": "^8.18.3",
+      },
     },
     "server": {
       "name": "@openchart/server",
