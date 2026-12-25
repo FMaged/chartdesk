@@ -583,6 +583,10 @@ test("a typed folder path is registered, then selected", async () => {
   const dialog = await openAddWorkspace(user);
   const add = within(dialog).getByRole("button", { name: "Add workspace" });
   expect(add).toBeDisabled();
+  // Opening the dialog focuses its first field, so the path can be typed at once.
+  expect(
+    within(dialog).getByRole("textbox", { name: "Folder path" }),
+  ).toHaveFocus();
   rpc.resources.workspace.register.mutate.mockResolvedValue(researchWorkspace);
   rpc.resources.workspace.list.query.mockResolvedValue({
     items: [defaultWorkspace, researchWorkspace],

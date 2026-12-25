@@ -1,7 +1,5 @@
 // Purpose: Reads Workspace files with Query and refreshes them through the shared SSE connection.
 
-import type { AppRouter } from "@openchart/server/contract";
-import { isTRPCClientError } from "@trpc/client";
 import {
   queryOptions,
   useMutation,
@@ -237,7 +235,7 @@ async function refresh(queryClient: QueryClient, queryKey: readonly unknown[]) {
   await queryClient.invalidateQueries({ queryKey });
 }
 
-/** Register an existing folder by its absolute path. Never retries; the caller shows failures, see `registrationProblem`. @example const create = useCreateWorkspace(transport); create.mutate("/home/me/studies"); */
+/** Register an existing folder by its absolute path. Never retries; the caller shows failures, see `refusalReason`. @example const create = useCreateWorkspace(transport); create.mutate("/home/me/studies"); */
 export function useCreateWorkspace(transport: AppTransport) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -248,14 +246,6 @@ export function useCreateWorkspace(transport: AppTransport) {
     onSettled: () =>
       refresh(queryClient, workspacesQueryOptions(transport).queryKey),
   });
-}
-
-/** The server's plain reason for refusing a folder, without its technical prefix; other failures keep their message. @example <FieldError>{registrationProblem(create.error)}</FieldError> */
-export function registrationProblem(error: Error) {
-  const issue = isTRPCClientError<AppRouter>(error)
-    ? error.data?.resourceStateInvalid?.issues[0]
-    : undefined;
-  return issue?.message ?? error.message;
 }
 
 /** Forget a registration without deleting disk files. Success releases the view before registry/file refresh; failures retain it for retry. @example const forget = useForgetWorkspace(transport, closeTabs); forget.mutate(id); */

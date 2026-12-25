@@ -6,6 +6,7 @@ import {
   createTRPCClient,
   httpLink,
   httpSubscriptionLink,
+  isTRPCClientError,
   splitLink,
 } from "@trpc/client";
 import type { inferRouterInputs, inferRouterOutputs } from "@trpc/server";
@@ -144,3 +145,11 @@ export function createTransport(
 
 /** Application composition shares this exact instance with Agent, Feed and Tea. */
 export type AppTransport = ReturnType<typeof createTransport>;
+
+/** The server's plain reason for refusing a change, without its technical prefix; other failures keep their message. @example <FieldError>{refusalReason(create.error)}</FieldError> */
+export function refusalReason(error: Error): string {
+  const issue = isTRPCClientError<AppRouter>(error)
+    ? error.data?.resourceStateInvalid?.issues[0]
+    : undefined;
+  return issue?.message ?? error.message;
+}

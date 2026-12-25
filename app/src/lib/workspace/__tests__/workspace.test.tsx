@@ -11,6 +11,7 @@ import { TRPCClientError } from "@trpc/client";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   createTransport,
+  refusalReason,
   type AppEventFrame,
 } from "@openchart/app/lib/transport/transport";
 import { subscribeResourceInvalidation } from "@openchart/app/lib/resource/invalidation";
@@ -20,7 +21,6 @@ import {
   workspacesQueryOptions,
   subscribeWorkspaceInvalidation,
   useWorkspaceFileMutations,
-  registrationProblem,
   useCreateWorkspace,
   defaultWorkspaceQueryOptions,
   duplicateWorkspaceFile,
@@ -113,8 +113,8 @@ test("a refused folder shows the server's reason without its technical prefix", 
       },
     },
   });
-  expect(registrationProblem(refused)).toBe(reason);
-  expect(registrationProblem(new Error("Offline"))).toBe("Offline");
+  expect(refusalReason(refused)).toBe(reason);
+  expect(refusalReason(new Error("Offline"))).toBe("Offline");
 });
 
 test("file/registry changes and reconnect restart reads on the same SSE connection", async () => {

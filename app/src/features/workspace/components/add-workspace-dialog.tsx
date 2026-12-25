@@ -11,10 +11,8 @@ import {
 } from "@openchart/app/components/ui/dialog";
 import { FieldError } from "@openchart/app/components/ui/field";
 import { Input } from "@openchart/app/components/ui/input";
-import {
-  registrationProblem,
-  useCreateWorkspace,
-} from "@openchart/app/lib/workspace/workspace";
+import { refusalReason } from "@openchart/app/lib/transport/transport";
+import { useCreateWorkspace } from "@openchart/app/lib/workspace/workspace";
 import { useWorkspaceView } from "./context";
 
 /**
@@ -65,14 +63,13 @@ export function AddWorkspaceDialog({
             <Input
               aria-label="Folder path"
               aria-invalid={register.isError}
-              autoFocus
               autoComplete="off"
               spellCheck={false}
               value={path}
               onChange={(event) => setPath(event.target.value)}
             />
             {register.isError ? (
-              <FieldError>{registrationProblem(register.error)}</FieldError>
+              <FieldError>{refusalReason(register.error)}</FieldError>
             ) : null}
           </div>
           <DialogFooter>
