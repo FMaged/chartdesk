@@ -69,6 +69,9 @@ function restrictImports(files, options, ignores = []) {
 export default defineConfig(
   {
     ignores: [
+      // Kept for reference; not installed, checked, or built.
+      "platform/desktop/**",
+      "demo/**",
       "**/node_modules/**",
       "**/dist/**",
       "**/coverage/**",

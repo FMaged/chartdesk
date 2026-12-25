@@ -5,6 +5,9 @@ and lockfile pin these patches; no manual node_modules changes are required.
 
 ## Clerk Electron authentication
 
+Not applied: only `platform/desktop` and `demo/access` need this patch, and both
+are outside the installed workspaces.
+
 `@clerk/electron@0.0.42` unconditionally replaces request Authorization with its
 native client JWT. Clerk JS's `apiKeys.create()` already sets a session JWT for
 `/api_keys`; replacing it causes 401 after a successful Google login.

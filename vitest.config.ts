@@ -21,6 +21,9 @@ export default defineConfig({
             "common/chart-core-vega/**",
             "app/**",
             "sean_demo/**",
+            // Kept for reference; not installed, checked, or built.
+            "platform/desktop/**",
+            "demo/**",
             // Tea owns its independent workspace and test runner.
             "vendor/**",
           ],
