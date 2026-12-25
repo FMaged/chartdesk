@@ -52,6 +52,8 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CHARTDESK_VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -75,8 +77,47 @@ jobs:
         run: just build server
       - name: Build the UI
         run: just build ui
-      - name: Run the build away from the source code
+      - name: Install the test browser
+        run: npx playwright install --with-deps --only-shell chromium
+        working-directory: platform/web
+      - name: Run the build and open it in a browser
         run: just smoke
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: platform/web/test-results
+          if-no-files-found: ignore
+      - name: Pack the build
+        run: |
+          file="chartdesk-$CHARTDESK_VERSION.tar.gz"
+          tar -czf "$file" -C platform/web/dist .
+          sha256sum "$file" > "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: chartdesk-*.tar.gz*
+
+  release:
+    name: Release
+    needs: [check, build, secrets]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+      - name: Publish the tested build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          sha256sum --check "chartdesk-$VERSION.tar.gz.sha256"
+          gh release create "v$VERSION" "chartdesk-$VERSION.tar.gz" "chartdesk-$VERSION.tar.gz.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Chartdesk $VERSION" --notes "Built and tested from $GITHUB_SHA." --latest
 
   secrets:
     name: Leaked credentials

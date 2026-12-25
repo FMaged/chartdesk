@@ -24,7 +24,7 @@ workspace-benchmark:
 build part="all":
     npm --prefix platform/web run build -- '{{part}}'
 
-# Run the finished build away from the source code and use everything it ships.
+# Run the finished build away from the source code, and use it in a real browser.
 smoke:
     npm --prefix platform/web run smoke
 

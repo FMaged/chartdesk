@@ -88,7 +88,9 @@ async function buildServer() {
   await copyDocumentation();
   await copyRuntimePackages();
   await cp(join(repository, "LICENSE"), join(dist, "LICENSE"));
-  const { version } = await readManifest(directory);
+  // GitHub numbers every release.
+  const version =
+    process.env.CHARTDESK_VERSION ?? (await readManifest(directory)).version;
   await writeFile(
     join(dist, "package.json"),
     JSON.stringify({ name: "chartdesk", version, type: "module" }, null, 2),

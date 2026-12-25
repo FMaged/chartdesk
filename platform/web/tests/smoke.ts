@@ -1,4 +1,5 @@
-// Purpose: Run a finished build away from the source code and use everything it ships.
+// Purpose: Run a finished build away from the source code and use everything it ships,
+// with recorded market data and no other outside service.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -8,7 +9,10 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTRPCClient, httpLink } from "@trpc/client";
+import WebSocket from "ws";
 import type { AppRouter } from "@openchart/server/contract";
+
+import { checkBrowser } from "./browser.ts";
 
 const dist = join(import.meta.dirname, "../dist");
 await access(join(dist, "server/main.js"));
@@ -18,19 +22,27 @@ await cp(dist, application, { recursive: true });
 const port = await freePort();
 const url = `http://127.0.0.1:${port}`;
 // A clean environment and home: neither this checkout nor the user's agent logins.
-const child = spawn(process.execPath, [join(application, "server/main.js")], {
-  cwd: root,
-  env: {
-    PATH: process.env.PATH,
-    HOME: root,
-    CHARTDESK_HOME: join(root, "home"),
-    CHARTDESK_PORT: String(port),
+const child = spawn(
+  process.execPath,
+  [
+    "--import",
+    join(import.meta.dirname, "recorded-services.ts"),
+    join(application, "server/main.js"),
+  ],
+  {
+    cwd: root,
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      CHARTDESK_HOME: join(root, "home"),
+      CHARTDESK_PORT: String(port),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
   },
-  stdio: ["ignore", "pipe", "pipe"],
-});
+);
 let log = "";
 const exited = once(child, "exit");
-const deadline = setTimeout(() => child.kill("SIGKILL"), 60_000);
+const deadline = setTimeout(() => child.kill("SIGKILL"), 180_000);
 try {
   await new Promise<void>((resolve, reject) => {
     for (const stream of [child.stdout, child.stderr])
@@ -41,8 +53,10 @@ try {
     void exited.then(() => reject(new Error("The server did not start")));
   });
   await checkServer();
+  await checkBrowser(url, join(import.meta.dirname, "../test-results"));
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null], "The server must stop cleanly");
+  assert.doesNotMatch(log, /FORBIDDEN ADDRESS/);
   console.log("The build works away from the source code.");
 } catch (cause) {
   console.error(log);
@@ -106,6 +120,8 @@ async function checkServer() {
   });
   assert.equal(widget.kind, "smoke");
 
+  await checkLivePrices();
+
   // Guides for agents.
   for (const file of [
     "tea/introduction.md",
@@ -113,6 +129,48 @@ async function checkServer() {
     "openchart/widget.md",
   ])
     await access(join(application, "docs", file));
+}
+
+/** Subscribes to daily Bitcoin prices, and waits for the history and two updates. */
+async function checkLivePrices() {
+  const request = {
+    provider: "binance",
+    listing: {
+      symbol: "BTCUSDT",
+      name: "BTC / USDT",
+      class: "crypto",
+      venue: "Binance",
+      currency: "USDT",
+    },
+    resolution: "1d",
+    session: "24h",
+    adjustment: "raw",
+    from: Date.now() - 30 * 86_400_000,
+    to: "now",
+    countBack: 30,
+  };
+  const socket = new WebSocket(`${url.replace("http", "ws")}/hose`, {
+    headers: { origin: url },
+  });
+  try {
+    await once(socket, "open");
+    socket.send(
+      JSON.stringify({
+        type: "open",
+        id: "prices",
+        body: { type: "bars.open", request },
+      }),
+    );
+    for (const type of ["snapshot", "updates", "updates"]) {
+      const [message] = await once(socket, "message");
+      const { body } = JSON.parse(String(message)) as {
+        body?: { type: string };
+      };
+      assert.equal(body?.type, type, String(message).slice(0, 300));
+    }
+  } finally {
+    socket.terminate();
+  }
 }
 
 async function freePort() {
