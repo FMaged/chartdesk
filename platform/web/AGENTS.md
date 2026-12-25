@@ -1,6 +1,6 @@
 # Web
 
-Hosts the shared app and server as Chartdesk, a normal web app on one address.
+Hosts the shared app and server as Chartdesk, a web app on one address.
 
 - `src/main.ts` is the program. `src/server.ts` owns the runtime, API, WebSocket
   and UI on one port, and releases all of them.
@@ -10,6 +10,7 @@ Hosts the shared app and server as Chartdesk, a normal web app on one address.
 - `src/onboarding/` is the sample content; read its README before changing it.
 - `scripts/build.ts` creates `dist/` and fails if it names the original company.
   `tests/smoke.ts` runs it elsewhere. Files read at run time must be copied there.
+- `scripts/install.sh` installs a release; `--rollback` goes back.
 - `src/config.ts` is the only reader of the `CHARTDESK_*` settings. All are
   optional; a wrong value stops the start.
 - The server has no login, so it listens only on this computer. Do not allow
