@@ -1,0 +1,2637 @@
+//@version=1
+/**
+ * Order and fill types, commission and slippage settings, and a deterministic
+ * broker emulator that fills strategy orders against bar prices.
+ *
+ * A broker turns strategy commands into orders, decides whether, when and at
+ * what price each order fills, charges commission, applies slippage, and
+ * reports each step as an event. The portfolio library applies fills to cash
+ * and positions, and a trade coordinator sequences broker and portfolio on
+ * every bar. A strategy creates a broker with {@link broker.new} or
+ * {@link broker.basic} and passes it, with a portfolio, to a coordinator such
+ * as {@link trade.nextOpen}, whose page shows a complete strategy; it then
+ * trades through the coordinator rather than calling the broker.
+ * {@link broker.BrokerEmulator} states the execution rules: when orders fill,
+ * at what price and size, and why they are rejected. The
+ * [strategy model](/strategy) describes the responsibility boundary.
+ *
+ * The library keeps no global state: each broker value holds its own orders,
+ * ids and matching state. Broker events are appended to one output per event
+ * type, such as `broker.FillExecuted`; each output keeps execution order, but
+ * separate outputs share no ordering.
+ */
+library("broker")
+
+/**
+ * Side of an order or fill.
+ * @category Orders and fills
+ */
+export enum Side
+	/**
+	 * Increases the signed position: opens or adds to a long, or reduces or
+	 * reverses a short.
+	 */
+	buy
+	/**
+	 * Decreases the signed position: opens or adds to a short, or reduces or
+	 * reverses a long.
+	 */
+	sell
+
+/**
+ * What a command asks the broker to do.
+ * @category Orders and fills
+ */
+export enum CommandKind
+	/**
+	 * Opens or adds to a position on the command's side; a scheduled entry
+	 * against an open opposite position first closes it, then opens the new
+	 * side (a reversal).
+	 */
+	entry
+	/**
+	 * Closes the whole position, or with immediate execution, the lot named by
+	 * `tradeId`.
+	 */
+	close
+	/**
+	 * Stop, target or trailing exit attached to an entry; it closes the whole
+	 * position.
+	 */
+	exit
+	/**
+	 * Moves the net position to a {@link broker.PositionTarget} with one fill;
+	 * when that fill opens or reverses the position, the rebalance's command id
+	 * becomes the entry id that later entries and exits must use.
+	 */
+	rebalance
+
+/**
+ * How an order is matched; on a fill, which kind of price it matched.
+ * @category Orders and fills
+ */
+export enum OrderType
+	/** No trigger price: fills at the next eligible open or close. */
+	market
+	/**
+	 * Entry that triggers when price reaches its `stop` (rising for a buy,
+	 * falling for a sell), or an exit with only a stop or trailing stop; on an
+	 * exit fill, the stop matched.
+	 */
+	stop
+	/**
+	 * Exit with only a take-profit `target`; on an exit fill, the target
+	 * matched.
+	 */
+	target
+	/**
+	 * Exit with a `target` plus a stop or trailing stop; its fill reports
+	 * `stop` or `target`.
+	 */
+	bracket
+
+/**
+ * How a broker charges commission; see {@link broker.Commission}.
+ * @category Commission and slippage
+ */
+export enum CommissionKind
+	/** `value` is a fraction of each fill's notional: `0.001` charges 0.1%. */
+	rate
+	/** `value` is cash per unit of filled quantity. */
+	cashPerContract
+	/**
+	 * `value` is cash per order; the two fills of a scheduled reversal pay it
+	 * once.
+	 */
+	cashPerOrder
+
+/**
+ * How a broker applies adverse slippage; see {@link broker.Slippage}.
+ * @category Commission and slippage
+ */
+export enum SlippageKind
+	/**
+	 * `value` is a fraction of the matched price: `0.001` fills buys 0.1%
+	 * higher and sells 0.1% lower.
+	 */
+	rate
+	/**
+	 * `value` is a number of ticks of `tickSize`: buys fill that many ticks
+	 * higher, sells that many lower.
+	 */
+	ticks
+
+/**
+ * Unit of a rebalance target; see {@link broker.PositionTarget}.
+ * @category Orders and fills
+ */
+export enum PositionTargetKind
+	/** Signed quantity: positive long, negative short, `0` flat. */
+	quantity
+	/**
+	 * Signed percent of equity, from `-100` to `100`, valued at the fill's
+	 * reference price.
+	 */
+	percentOfEquity
+
+/**
+ * Why the broker refused a command, carried by {@link broker.OrderRejected}.
+ *
+ * A scheduled command is checked twice. When it is submitted, the broker
+ * checks its kind, side, prices and entry id, and whether another order is
+ * waiting. Its size, the commission, slippage and portfolio settings, and the
+ * capital are checked only on the bar the order would fill, so a command
+ * accepted with {@link broker.OrderSubmitted} can still be rejected there.
+ * Immediate execution checks the command, the settings and the account at
+ * once. The {@link broker.BrokerEmulator} page lists each check by stage.
+ * @category Events
+ */
+export enum Rejection
+	/**
+	 * At submission: the broker already holds a different pending command, or
+	 * a different attached exit.
+	 */
+	pendingOrder
+	/**
+	 * The command does not fit the broker or account state. At submission: a
+	 * wrong kind or side, or an exit whose entry is neither pending nor open.
+	 * At fill: a close with no position to close, no pyramiding capacity, too
+	 * little capital, a nonpositive execution price or quantity, or a percent
+	 * target while equity or the reference price is not positive. A trailing
+	 * exit is also refused when matched outside the path coordinator.
+	 */
+	invalidAccountState
+	/**
+	 * At fill: the commission or slippage settings are invalid, or the account
+	 * reports invalid portfolio settings.
+	 */
+	invalidConfiguration
+	/**
+	 * At fill: more than one sizing field, a nonpositive size, or an equity
+	 * percent above `100`. Immediate execution needs exactly one of `quantity`
+	 * and `notional`.
+	 */
+	invalidQuantity
+	/**
+	 * At submission: an entry stop that is not positive; exit levels that are
+	 * missing, nonpositive or inconsistent, such as a long exit whose stop is
+	 * not below its target; or a rebalance target that is `na` or a percent
+	 * outside `-100` to `100`. In immediate execution: a touched stop that is
+	 * not positive.
+	 */
+	invalidPrice
+	/**
+	 * At submission: an entry on the open position's side uses a different
+	 * command id; adding to a position must reuse the id that opened it, which
+	 * can be a rebalance's id.
+	 */
+	entryIdMismatch
+
+/**
+ * Commission setting for {@link broker.new}, made by a helper such as
+ * {@link broker.commissionRate}.
+ *
+ * The broker charges it on each fill, except that a cash-per-order fee is
+ * charged once per order; a rate applies to the notional at the execution
+ * price, after slippage. The formula is on
+ * {@link broker.BrokerEmulator.commission_for}.
+ * @example
+ * The three kinds on the same buy of 10 units at the open of 110 on index 1:
+ * a rate of 0.1% charges 1.1, 2.5 per unit charges 25, and 7 per order
+ * charges 7.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var byRate = trade.nextOpen(
+ *     broker.new(commission = broker.commissionRate(0.001)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * var byUnit = trade.nextOpen(
+ *     broker.new(commission = broker.commissionCashPerContract(2.5)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * var byOrder = trade.nextOpen(
+ *     broker.new(commission = broker.commissionCashPerOrder(7.0)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * a = byRate.begin_bar(open, bar_index)
+ * b = byUnit.begin_bar(open, bar_index)
+ * c = byOrder.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     byRate.entry("Long", trade.Direction.long, qty = 10.0)
+ *     byUnit.entry("Long", trade.Direction.long, qty = 10.0)
+ *     byOrder.entry("Long", trade.Direction.long, qty = 10.0)
+ * byRate.end_bar(close, false)
+ * byUnit.end_bar(close, false)
+ * byOrder.end_bar(close, false)
+ * emit "open" open
+ * emit "rate" a.fee
+ * emit "perContract" b.fee
+ * emit "perOrder" c.fee
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * ```
+ * @category Commission and slippage
+ */
+export type Commission
+	/** How `value` is charged. */
+	CommissionKind kind
+	/** Rate or cash amount, depending on `kind`; must be zero or positive. */
+	float value
+
+/**
+ * Adverse slippage setting for {@link broker.new}, made by a helper such as
+ * {@link broker.slippageRate}.
+ *
+ * The broker moves every fill's matched price against the order: buys fill
+ * higher and sells lower. Quantities sized from cash are then computed at that
+ * execution price. The formula is on
+ * {@link broker.BrokerEmulator.execution_price}.
+ * @example
+ * A buy at the open of 110 on index 1, closed at the open of 120 on index 2.
+ * A rate of 1% fills at 111.1 and 118.8; two ticks of 0.25 fill at 110.5 and
+ * 119.5.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var byRate = trade.nextOpen(
+ *     broker.new(slippage = broker.slippageRate(0.01)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * var byTicks = trade.nextOpen(
+ *     broker.new(slippage = broker.slippageTicks(2.0, 0.25)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * a = byRate.begin_bar(open, bar_index)
+ * b = byTicks.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     byRate.entry("Long", trade.Direction.long, qty = 10.0)
+ *     byTicks.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     byRate.close("Long")
+ *     byTicks.close("Long")
+ * byRate.end_bar(close, false)
+ * byTicks.end_bar(close, false)
+ * emit "open" open
+ * emit "rate" a.price
+ * emit "ticks" b.price
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @category Commission and slippage
+ */
+export type Slippage
+	/** How `value` is applied. */
+	SlippageKind kind
+	/**
+	 * Rate below `1` or number of ticks, depending on `kind`; must be zero or
+	 * positive.
+	 */
+	float value
+	/**
+	 * Price size of one tick, used only by `ticks` slippage; must not be
+	 * negative, and must be positive when `value` is not zero.
+	 */
+	float tickSize
+
+/**
+ * Target position for a rebalance, made by {@link trade.targetQuantity} or
+ * {@link trade.targetPercentOfEquity}.
+ *
+ * A rebalance fills the difference between the target and the current
+ * position with one buy or sell, even when that crosses zero. A percent target
+ * becomes a quantity at the fill's reference price, before slippage. With long
+ * margin enabled, a buy from a flat or long position is limited to what the
+ * buying power pays for, so the position can stop short of the target. A
+ * difference of at most `0.0000001` cancels the order instead. The formulas
+ * are on {@link broker.BrokerEmulator.execute}.
+ * @category Orders and fills
+ */
+export type PositionTarget
+	/** Unit of `value`. */
+	PositionTargetKind kind
+	/** Signed target: a quantity, or a percent of equity from `-100` to `100`. */
+	float value
+
+/**
+ * Read-only view of the portfolio that the broker uses to validate and size
+ * fills.
+ *
+ * The trade coordinator asks the portfolio for a fresh one before every broker
+ * call that can fill, so broker matching never depends on how the portfolio
+ * keeps its books. Strategies do not construct it.
+ * @category Orders and fills
+ */
+export type Account
+	/**
+	 * Cash the account can spend; equity is this plus the position valued at
+	 * the reference price.
+	 */
+	float buyingPower
+	/** Signed net position: positive long, negative short, `0` flat. */
+	float positionQuantity
+	/** Number of open entries counted against `pyramiding`. */
+	int openEntryCount
+	/**
+	 * Maximum number of open entries; adding an entry needs `openEntryCount`
+	 * below it.
+	 */
+	int pyramiding
+	/**
+	 * Capital required for long exposure, as a percent of notional; `0` skips
+	 * the capital check and the rebalance buy cap, though an entry without a
+	 * size still needs cash above `0`. The reference portfolios support only
+	 * `0` and `100`; with another value they report invalid settings.
+	 */
+	float marginLong
+	/**
+	 * Capital required for short exposure, as a percent of notional; `0` skips
+	 * the capital check, though an entry without a size still needs equity
+	 * above `0`. It is checked per order against the whole equity, not net of
+	 * shorts already held: with `100` and a pyramiding of 3, three shorts of
+	 * 90% of equity each all fill, about 2.7 times equity short.
+	 */
+	float marginShort
+	/**
+	 * `false` when the portfolio's own settings are invalid; the broker then
+	 * rejects every order with `invalidConfiguration` when it would fill.
+	 */
+	bool configurationValid = true
+
+// Future order fields belong here rather than in strategy-specific account
+// implementations.
+/**
+ * One instruction from a strategy to the broker, built by the trade
+ * coordinators from calls such as `entry` and `exit`.
+ *
+ * The broker turns it into an {@link broker.Order}, checking its kind, side,
+ * prices and entry id when it is submitted, and its size, the settings and
+ * the capital when the order would fill; immediate execution checks
+ * everything at once. Which fields apply depends on `kind`; the rest keep
+ * their defaults, and prices are absolute levels. An entry uses at most one
+ * of `quantity`, `notional`, `cashBudget` and `equityPercent`; with none set,
+ * a scheduled entry spends all available capital, cash for a buy and equity
+ * for a sell.
+ * @category Orders and fills
+ */
+export type Command
+	/**
+	 * Strategy-chosen id; it names the order for replacement and cancellation,
+	 * and an entry for `fromEntry`.
+	 */
+	string commandId
+	/** What the command asks for. */
+	CommandKind kind
+	/**
+	 * Side of an entry or close; an exit takes the side that closes its entry,
+	 * and a rebalance fills on the side that moves toward its target.
+	 */
+	Side side
+	/**
+	 * Explicit size in units, or `na`; a scheduled close ignores it and closes
+	 * the whole position.
+	 */
+	float quantity
+	/**
+	 * Bar index where the command was issued; a scheduled command fills only
+	 * on a later bar, or from this bar's close on when close processing is
+	 * enabled.
+	 */
+	int signalBarIndex
+	/**
+	 * Size as cash value; the quantity is `notional` divided by the execution
+	 * price.
+	 */
+	float notional = na
+	/** For an exit, the `commandId` of the entry it protects. */
+	string fromEntry = na
+	/**
+	 * For an entry, the stop price that triggers it; for an exit, the
+	 * stop-loss price.
+	 */
+	float stop = na
+	/**
+	 * For an exit, whether it may trigger on the bar its entry fills;
+	 * otherwise it starts on the next bar. With OHLC matching it applies only
+	 * when the entry filled at that bar's open.
+	 */
+	bool activateOnEntryBar = false
+	/** For an exit, the take-profit price. */
+	float target = na
+	/**
+	 * For an entry, cash to spend including commission: notional plus
+	 * commission equals this budget.
+	 */
+	float cashBudget = na
+	/**
+	 * For an entry, size as a percent of equity at the fill's reference price,
+	 * above `0` and at most `100`.
+	 */
+	float equityPercent = na
+	/**
+	 * With `equityPercent`, whether commission comes out of the budget instead
+	 * of on top of it.
+	 */
+	bool commissionIncluded = false
+	/** For a rebalance, the target position. */
+	PositionTarget positionTarget = na
+	/** For an exit, the price at which the trailing stop activates. */
+	float trailPrice = na
+	/**
+	 * For an exit, the price distance the trailing stop keeps behind the best
+	 * price since activation.
+	 */
+	float trailOffset = na
+	/**
+	 * For an immediate close, the stable id of the lot to close; `0`
+	 * otherwise.
+	 */
+	int tradeId = 0
+
+/**
+ * A command the broker accepted, with a broker-assigned id and order type.
+ *
+ * Submissions return orders, and the {@link broker.OrderSubmitted},
+ * {@link broker.OrderCancelled} and {@link broker.OrderExpired} events carry
+ * them.
+ * @category Orders and fills
+ */
+export type Order
+	/** Broker-assigned id, counting up from `1` in each broker. */
+	int id
+	/** Strategy-chosen command id. */
+	string commandId
+	/** Order side; for an exit, the side that closes its entry. */
+	Side side
+	/** Bar index where the command was issued. */
+	int signalBarIndex
+	/** What the order does. */
+	CommandKind kind = CommandKind.entry
+	/** Explicit size in units, or `na`. */
+	float quantity = na
+	/** Size as cash value, or `na`. */
+	float notional = na
+	/** For an exit, the `commandId` of the entry it protects. */
+	string fromEntry = na
+	/** Entry trigger or exit stop-loss price, or `na`. */
+	float stop = na
+	/** For an exit, whether it may trigger on its entry's fill bar. */
+	bool activateOnEntryBar = false
+	/** Exit take-profit price, or `na`. */
+	float target = na
+	/** Commission-inclusive cash budget, or `na`. */
+	float cashBudget = na
+	/**
+	 * How it matches: `market` or `stop` for an entry, `market` for a close or
+	 * rebalance, and `stop`, `target` or `bracket` for an exit.
+	 */
+	OrderType orderType = OrderType.market
+	/** Size as a percent of equity at fill time, or `na`. */
+	float equityPercent = na
+	/** Whether commission comes out of the equity-percent budget. */
+	bool commissionIncluded = false
+	/** Rebalance target, or `na`. */
+	PositionTarget positionTarget = na
+	/** Trailing-stop activation price, or `na`. */
+	float trailPrice = na
+	/** Trailing-stop distance, or `na`. */
+	float trailOffset = na
+	/** Stable lot id for an immediate order; `0` for a scheduled order. */
+	int tradeId = 0
+
+/**
+ * One execution: what filled, when, at what price and for what fee.
+ *
+ * The portfolio applies fills to its books, and the coordinators return them
+ * to the strategy. `referencePrice` is the matched price; `price` adds adverse
+ * slippage to it.
+ * @category Orders and fills
+ */
+export type Fill
+	/** Broker-assigned id, counting up from `1` in each broker. */
+	int id
+	/** Id of the order that filled; both fills of a reversal share it. */
+	int orderId
+	/** Command id of that order. */
+	string commandId
+	/** Side of this fill. */
+	Side side
+	/** Bar index of the fill. */
+	int barIndex
+	/**
+	 * Matched price before slippage, such as the open, the close, or a stop or
+	 * target level.
+	 */
+	float referencePrice
+	/**
+	 * Execution price: `referencePrice` after adverse slippage, and at least
+	 * one tick for an exit with tick slippage.
+	 */
+	float price
+	/** Filled quantity, always positive. */
+	float quantity
+	/** `quantity * price`. */
+	float notional
+	/** Commission charged on this fill. */
+	float fee
+	/**
+	 * How it matched: the order's own type for an entry, close or rebalance,
+	 * and `stop` or `target` for an exit; immediate fills always report
+	 * `market`.
+	 */
+	OrderType orderType = OrderType.market
+	/** What the fill did; the closing fill of a reversal reports `close`. */
+	CommandKind commandKind = CommandKind.entry
+	/** Stable lot id for an immediate fill; `0` for a scheduled fill. */
+	int tradeId = 0
+
+/**
+ * Event appended to the `broker.OrderSubmitted` output when the broker accepts
+ * an order.
+ *
+ * Acceptance does not promise a fill: a scheduled order's size, the settings
+ * and the capital are checked on the bar it would fill, where it can still be
+ * rejected. Immediate execution appends this event only with its fill.
+ * @category Events
+ */
+export type OrderSubmitted
+	/** The accepted order. */
+	Order order
+
+/**
+ * Event appended to the `broker.FillExecuted` output for every fill.
+ * @category Events
+ */
+export type FillExecuted
+	/** The fill. */
+	Fill fill
+
+/**
+ * Event appended to the `broker.OrderExpired` output for each order still
+ * working when the broker finishes.
+ * @category Events
+ */
+export type OrderExpired
+	/** The expired order. */
+	Order order
+
+/**
+ * Event appended to the `broker.OrderCancelled` output when an order is
+ * cancelled or replaced.
+ *
+ * Besides explicit cancellation, the broker cancels a replaced order, an
+ * attached exit whose position was closed or reversed or whose entry failed,
+ * and a rebalance that needs no change.
+ * @category Events
+ */
+export type OrderCancelled
+	/** The cancelled order. */
+	Order order
+
+/**
+ * Event appended to the `broker.OrderRejected` output when the broker refuses
+ * a command or order.
+ *
+ * An accepted scheduled order can still be refused when it tries to fill; the
+ * event then carries that order's command id, and the order is removed rather
+ * than retried. {@link broker.Rejection} says which checks run at submission
+ * and which at the fill.
+ * @category Events
+ */
+export type OrderRejected
+	/** Command id of the refused command. */
+	string commandId
+	/**
+	 * Side of the refused command or order; for a rebalance refused when it
+	 * fills, the side of the fill it attempted.
+	 */
+	Side side
+	/**
+	 * Bar index of the refusal: the signal bar when submitting, the matching
+	 * bar when filling.
+	 */
+	int barIndex
+	/** Why it was refused. */
+	Rejection reason
+
+/**
+ * Fills from the start of one bar, returned by `begin_bar` of
+ * {@link trade.OhlcTrade} and {@link trade.PathTrade}.
+ * @category Results
+ */
+export type BarMatches
+	/**
+	 * Latest fill of the pending command on this bar, or `na`; after a
+	 * completed reversal, the opening fill.
+	 */
+	Fill pending
+	/**
+	 * Fill of the attached exit on this bar, or `na`; always `na` from the
+	 * path coordinator, which matches exits in `continue_bar`.
+	 */
+	Fill exit
+	/**
+	 * Closing fill of a reversal whose two fills both happened at the start of
+	 * this bar, or `na`.
+	 */
+	Fill reversalClose = na
+
+/**
+ * Orders that expired when the broker finished, returned by the coordinators'
+ * `end_bar` and `finish` on the final bar.
+ *
+ * Those methods return `na` on every other bar.
+ * @category Results
+ */
+export type FinishResult
+	/** Pending command that expired, or `na`. */
+	Order pending
+	/** Attached exit that expired, or `na`. */
+	Order exit
+
+/**
+ * Command and pending-state methods common to brokers that schedule commands.
+ *
+ * It says nothing about when matching runs or whether immediate execution
+ * exists. None of the trade coordinators require it; generic code can use it
+ * to accept any broker that takes commands. Like every Tea interface, it
+ * constrains types at compile time and never exists as a runtime value.
+ * @category Interfaces
+ */
+export interface BrokerCommands
+	/** Whether a pending command or an attached exit is waiting. */
+	bool has_pending() const
+	/** Whether the pending command is an entry. */
+	bool has_pending_entry() const
+	/**
+	 * Submits an entry, close or rebalance as the pending command.
+	 * @param command command to submit
+	 * @returns `broker.Order`: the accepted order, or `na` when rejected.
+	 */
+	Order submit(Command command)
+	/**
+	 * Attaches an exit to the pending or open entry named by its `fromEntry`.
+	 * @param command exit command
+	 * @returns `broker.Order`: the accepted exit order, or `na` when rejected.
+	 */
+	Order submit_exit(Command command)
+	/**
+	 * Cancels the pending command and the attached exit that have this command
+	 * id.
+	 * @param commandId command id to cancel
+	 * @returns `int`: the number of orders cancelled.
+	 */
+	int cancel(string commandId)
+
+// Tea interfaces do not compose, so its command surface is repeated.
+/**
+ * Broker contract of {@link trade.NextOpenTrade}: commands fill at a later
+ * bar's open, or optionally at a close.
+ *
+ * A reversal can complete on the same bar. The contract has no `submit_exit`,
+ * so the next-open coordinator attaches no exits.
+ * @category Interfaces
+ */
+export interface NextOpenBroker
+	/** Whether a pending command or an attached exit is waiting. */
+	bool has_pending() const
+	/** Whether the pending command is an entry. */
+	bool has_pending_entry() const
+	/**
+	 * Submits an entry, close or rebalance as the pending command.
+	 * @param command command to submit
+	 * @returns `broker.Order`: the accepted order, or `na` when rejected.
+	 */
+	Order submit(Command command)
+	/**
+	 * Cancels the pending command and the attached exit that have this command
+	 * id.
+	 * @param commandId command id to cancel
+	 * @returns `int`: the number of orders cancelled.
+	 */
+	int cancel(string commandId)
+	/**
+	 * Matches the pending command at the bar's open.
+	 * @param referencePrice the bar's open
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill on_open(float referencePrice, Account account, int barIndex)
+	/**
+	 * Completes a reversal's opening fill after the portfolio applied its
+	 * closing fill.
+	 * @param account account view refreshed after the closing fill
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the opening fill, or `na`.
+	 */
+	Fill continue_reversal(Account account, int barIndex)
+	/**
+	 * Matches the pending command at the bar's close when close processing is
+	 * enabled.
+	 * @param referencePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill on_close(float referencePrice, Account account, int barIndex)
+	/**
+	 * Expires every working order at the end of the data.
+	 * @returns `broker.FinishResult`: the expired orders.
+	 */
+	FinishResult finish()
+
+// Its command surface is repeated because interfaces do not compose.
+/**
+ * Broker contract of {@link trade.OhlcTrade}: matches the pending command and
+ * a fixed attached exit against a bar's range.
+ * @category Interfaces
+ */
+export interface OhlcBroker
+	/** Whether a pending command or an attached exit is waiting. */
+	bool has_pending() const
+	/** Whether the pending command is an entry. */
+	bool has_pending_entry() const
+	/**
+	 * Submits an entry, close or rebalance as the pending command.
+	 * @param command command to submit
+	 * @returns `broker.Order`: the accepted order, or `na` when rejected.
+	 */
+	Order submit(Command command)
+	/**
+	 * Attaches an exit to the pending or open entry named by its `fromEntry`.
+	 * @param command exit command
+	 * @returns `broker.Order`: the accepted exit order, or `na` when rejected.
+	 */
+	Order submit_exit(Command command)
+	/**
+	 * Cancels the pending command and the attached exit that have this command
+	 * id.
+	 * @param commandId command id to cancel
+	 * @returns `int`: the number of orders cancelled.
+	 */
+	int cancel(string commandId)
+	/**
+	 * Matches the pending command against the bar's open, high and low.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill match_pending(float openPrice, float highPrice, float lowPrice, Account account, int barIndex)
+	/**
+	 * Completes a reversal's opening fill after the portfolio applied its
+	 * closing fill.
+	 * @param account account view refreshed after the closing fill
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the opening fill, or `na`.
+	 */
+	Fill continue_reversal(Account account, int barIndex)
+	/**
+	 * Matches the attached exit against the bar's open, high and low.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the exit fill, or `na`.
+	 */
+	Fill match_exit(float openPrice, float highPrice, float lowPrice, Account account, int barIndex)
+	/**
+	 * Matches the pending command at the bar's close when close processing is
+	 * enabled.
+	 * @param referencePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill on_close(float referencePrice, Account account, int barIndex)
+	/**
+	 * Expires every working order at the end of the data.
+	 * @returns `broker.FinishResult`: the expired orders.
+	 */
+	FinishResult finish()
+
+// Its command surface is repeated because interfaces do not compose.
+/**
+ * Broker contract of {@link trade.PathTrade}: matches along a deterministic
+ * intrabar path, so exits and trailing stops only see prices after the entry.
+ * @category Interfaces
+ */
+export interface PathBroker
+	/** Whether a pending command or an attached exit is waiting. */
+	bool has_pending() const
+	/** Whether the pending command is an entry. */
+	bool has_pending_entry() const
+	/**
+	 * Submits an entry, close or rebalance as the pending command.
+	 * @param command command to submit
+	 * @returns `broker.Order`: the accepted order, or `na` when rejected.
+	 */
+	Order submit(Command command)
+	/**
+	 * Attaches an exit to the pending or open entry named by its `fromEntry`.
+	 * @param command exit command
+	 * @returns `broker.Order`: the accepted exit order, or `na` when rejected.
+	 */
+	Order submit_exit(Command command)
+	/**
+	 * Cancels the pending command and the attached exit that have this command
+	 * id.
+	 * @param commandId command id to cancel
+	 * @returns `int`: the number of orders cancelled.
+	 */
+	int cancel(string commandId)
+	/**
+	 * Matches the pending command along the bar's intrabar path.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param closePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill match_path_primary(float openPrice, float highPrice, float lowPrice, float closePrice, Account account, int barIndex)
+	/**
+	 * Completes a reversal's opening fill after the portfolio applied its
+	 * closing fill.
+	 * @param account account view refreshed after the closing fill
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the opening fill, or `na`.
+	 */
+	Fill continue_reversal(Account account, int barIndex)
+	/**
+	 * Matches the attached exit along the rest of the bar's intrabar path.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param closePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the exit fill, or `na`.
+	 */
+	Fill match_path_exit(float openPrice, float highPrice, float lowPrice, float closePrice, Account account, int barIndex)
+	/**
+	 * Expires every working order at the end of the data.
+	 * @returns `broker.FinishResult`: the expired orders.
+	 */
+	FinishResult finish()
+
+/**
+ * Broker contract of {@link trade.LotTrade}: executes commands at once instead
+ * of scheduling them.
+ *
+ * It is deliberately narrow: a pure stop check, explicit rejection, and
+ * execution at a price the broker controls. Strategies never choose the fill
+ * price: the coordinator passes the bar's close, and the broker picks between
+ * the stop and a gap open itself.
+ * @category Interfaces
+ */
+export interface ImmediateBroker
+	/**
+	 * Emits an {@link broker.OrderRejected} event for a command refused before
+	 * execution.
+	 * @param commandId id of the refused command
+	 * @param side side of the refused command
+	 * @param barIndex bar index of the refusal
+	 * @param reason why it was refused
+	 * @returns `int`: `0`.
+	 */
+	int reject(string commandId, Side side, int barIndex, Rejection reason)
+	/**
+	 * Whether a closing stop lies within the bar's range.
+	 * @param closeSide side of the closing order, not of the position
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param stopPrice stop level
+	 * @returns `bool`: `true` when touched.
+	 */
+	bool stop_touched(Side closeSide, float highPrice, float lowPrice, float stopPrice) const
+	/**
+	 * Executes an entry or close at once, at the bar's close.
+	 * @param command entry or close command
+	 * @param closePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na` when rejected.
+	 */
+	Fill execute_at_close(Command command, float closePrice, Account account, int barIndex)
+	/**
+	 * Executes a close at its stop, or at the open after a gap, when the bar
+	 * touches the stop.
+	 * @param command close command naming the lot in `tradeId`
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param stopPrice stop level
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill execute_if_stop_touched(Command command, float openPrice, float highPrice, float lowPrice, float stopPrice, Account account, int barIndex)
+
+// The bounded order model and the path cursor are deliberately scalar state.
+/**
+ * The reference broker made by {@link broker.new} and {@link broker.basic}; it
+ * satisfies every broker contract.
+ *
+ * It keeps a deliberately small order model: one pending command (a market or
+ * stop entry, a close, or a rebalance) and one attached exit (stop, target,
+ * bracket or trailing stop). It is not a general order book, and a target is
+ * not a true limit order: adverse slippage still applies after it matches.
+ * All of its state lives in its fields, so a script can run several
+ * independent brokers. Strategies use a trade coordinator, which calls these
+ * methods in a fixed order on every bar.
+ *
+ * **Execution rules.** A scheduled command can fill on any bar after the one
+ * it was submitted on. With `processOrdersOnClose`, the next-open and OHLC
+ * coordinators also fill commands at a close, from the close of that bar on;
+ * the path coordinator has no close step. A fill's reference price is the
+ * price it matched, before slippage:
+ *
+ * | Order | Fills when | Reference price |
+ * | --- | --- | --- |
+ * | Market entry, close or rebalance | it is eligible at an open or a close | that open or close |
+ * | Stop entry at an open or a close | that price is at or past the stop | that open or close |
+ * | Stop entry within a bar (OHLC, path) | the open is at or past the stop, or the bar reaches it | the open after a gap, else the stop |
+ * | Exit stop or target | the open is at or past a level, or the bar reaches one | the open after a gap, else the level |
+ * | Exit whose stop and target are both reached within the bar | both levels are reached | the level on the side of the high or low nearer the open; the stop on a tie |
+ * | Trailing stop (path only) | the trailing level is reached, see below | as an exit stop |
+ * | Immediate entry or close (lots) | at once | the close |
+ * | Immediate stop close (lots) | the bar reaches the stop | the open after a gap, else the stop |
+ *
+ * Past means above for a buy stop or a long position's target, and below for
+ * a sell stop or a short position's target. The bar reaches a level when its
+ * high, for a level above the open, or its low, for one below, gets to it.
+ * The path coordinator walks `open`, the extreme nearer the open (the low on
+ * a tie), the other extreme, then `close`, and a stop entry fills on the
+ * first segment that reaches its stop. An exit is live while its entry
+ * holds the position, from the bar after the entry's fill, or from that bar
+ * with `activateOnEntryBar`. On that bar the OHLC coordinator matches it
+ * against the whole bar when the entry filled at the open, and from the next
+ * bar when a stop entry filled later in the bar, since the high and low
+ * cannot tell what came after the fill; the path coordinator starts where
+ * the entry filled. A trailing stop activates
+ * when the path reaches `trailPrice` in the position's favor, then stays
+ * `trailOffset` behind the best price since; with a fixed stop as well, the
+ * tighter of the two applies.
+ *
+ * **Price, size and fee.** The execution price p moves the reference price r
+ * against the order: `r * (1 + rate)` for a buy and `r * (1 - rate)` for a
+ * sell, or `ticks * tickSize` above or below. An exit with tick slippage fills
+ * at no less than one tick. Sizes given as cash are divided by p, so slippage
+ * changes the quantity:
+ *
+ * | Size | Quantity |
+ * | --- | --- |
+ * | `quantity` | `quantity` |
+ * | `notional` | `notional / p` |
+ * | `cashBudget` | `D(cashBudget)` |
+ * | `equityPercent` | `budget / p`, where `budget = equity * equityPercent / 100` |
+ * | `equityPercent` with `commissionIncluded` | `D(budget)` |
+ * | none | `D(cash)` for a buy, `D(equity)` for a sell |
+ * | scheduled close, exit, closing fill of a reversal | the whole position |
+ *
+ * Equity is cash plus the position valued at r. `D(C)` is the quantity whose
+ * notional plus fee spends exactly C, where v is the commission's `value`:
+ *
+ * | Commission | Fee | `D(C)` |
+ * | --- | --- | --- |
+ * | `rate` | `notional * v` | `C / (p * (1 + v))` |
+ * | `cashPerContract` | `quantity * v` | `C / (p + v)` |
+ * | `cashPerOrder` | `v` | `(C - v) / p` |
+ *
+ * A cash-per-order fee is charged once per order: the opening fill of a
+ * reversal pays none, and its `D(C)` is `C / p`.
+ *
+ * **Capital check.** The margin m is the account's `marginLong` for a buy and
+ * `marginShort` for a sell, and the available capital is cash for a buy and
+ * equity for a sell. Unless m is `0`, an entry with a size fills only if
+ * `notional * m / 100 + fee` is at most the available capital; a `cashBudget`
+ * entry, or an `equityPercent` entry with `commissionIncluded`, needs at least
+ * its budget available instead. An entry without a size needs only available
+ * capital above `0`, whatever m is. Closes, exits and the closing fill of a
+ * reversal are not checked. The check is per order: a short added to a short
+ * is compared with the whole equity, not with what the first short left.
+ *
+ * **Rebalance.** The target is the given quantity, or for a percent target
+ * `equity * percent / 100 / r`, which needs r and equity above `0`. The order
+ * fills `target - position` as one buy or sell, even across zero; when the
+ * two differ by at most `0.0000001`, it is cancelled instead. A buy from a
+ * flat or long position is capped at `D(cash)` unless `marginLong` is `0`,
+ * so the position can stop short of the target. When the cap does not cut
+ * the quantity, a fill that grows the exposure, with m not `0`, needs
+ * `q * p * m / 100 + fee` at most the available capital, where q is the
+ * quantity it opens; that capital is equity when the position ends short or
+ * crosses zero, and cash otherwise. A fill that crosses zero also adds the
+ * slippage cost of the part it closes to what it needs. A rebalance that
+ * opens or reverses the position makes its command id the entry id.
+ *
+ * **Rejections.** A scheduled command is checked at two stages. A command
+ * refused at submission never becomes an order; an order refused on its fill
+ * bar is removed, not retried. Each refusal appends a
+ * {@link broker.OrderRejected} event:
+ *
+ * | Stage | Reason | Cause |
+ * | --- | --- | --- |
+ * | submission | `invalidAccountState` | a wrong kind or side, or an exit whose entry is neither pending nor open |
+ * | submission | `invalidPrice` | an entry stop not above `0`; exit levels that are missing, incomplete, not above `0` or out of order; a rebalance target that is `na` or a percent outside `-100` to `100` |
+ * | submission | `entryIdMismatch` | an entry on the position's side with another command id |
+ * | submission | `pendingOrder` | a different pending command, or a different attached exit, is waiting |
+ * | fill | `invalidConfiguration` | invalid commission, slippage or portfolio settings |
+ * | fill | `invalidQuantity` | several sizing fields, a size not above `0`, or an equity percent above `100` |
+ * | fill | `invalidAccountState` | nothing to close, no pyramiding capacity, too little capital, an execution price or quantity not above `0`, a percent target while equity or the reference price is not above `0`, or a trailing exit matched outside the path coordinator |
+ *
+ * Immediate execution checks the kind, side, size, settings and account at
+ * once, and rejects a touched stop that is not above `0` with
+ * `invalidPrice`.
+ *
+ * **Call order.** Each coordinator calls the broker in this order; after
+ * every fill, the portfolio applies it and the next call gets a fresh account:
+ *
+ * | Coordinator | `begin_bar` | Later in the bar | `end_bar` |
+ * | --- | --- | --- | --- |
+ * | {@link trade.nextOpen} | `on_open`, `continue_reversal` | none | `on_close`, `continue_reversal`, then `finish` on the last bar |
+ * | {@link trade.ohlc} | `match_pending`, `continue_reversal`, `match_exit` | none | `on_close`, `continue_reversal`, then `finish` on the last bar |
+ * | {@link trade.path} | `match_path_primary`, `continue_reversal` | `match_path_exit`, in `continue_bar` | `finish` on the last bar |
+ * | {@link trade.lots} | none | `stop_touched`, `execute_at_close`, `execute_if_stop_touched` or `reject`, in `entry`, `close_trade` and `close_trade_at_stop` | none |
+ *
+ * `on_close` fills only with `processOrdersOnClose`. The next-open and OHLC
+ * coordinators' `process_close` runs the same close step on demand.
+ *
+ * **Two fills per bar.** Scheduled matching makes at most two fills per bar,
+ * counting the pending command's fill, both fills of a reversal and the
+ * attached exit's fill. Once a bar has two, a pending command waits for its
+ * next match, the opening fill of a reversal moves to the next open, and the
+ * attached exit is neither checked nor trailed until the next bar. Immediate
+ * execution has no such limit.
+ * @category Emulator
+ */
+export type BrokerEmulator
+	/**
+	 * How commission is charged; from the `commission` argument of
+	 * {@link broker.new}.
+	 */
+	CommissionKind commissionKind
+	/** Commission rate or cash amount, depending on `commissionKind`. */
+	float commissionValue
+	/**
+	 * How adverse slippage is applied; from the `slippage` argument of
+	 * {@link broker.new}.
+	 */
+	SlippageKind slippageKind
+	/** Slippage rate or tick count, depending on `slippageKind`. */
+	float slippageValue
+	/** Price size of one tick for `ticks` slippage. */
+	float tickSize
+	/**
+	 * Whether pending commands may also fill at a bar's close, including the
+	 * close of their signal bar.
+	 */
+	bool processOrdersOnClose
+	/** Id the next accepted order receives. */
+	int nextOrderId = 1
+	/** Id the next fill receives. */
+	int nextFillId = 1
+	/** Stable lot id the next immediate entry receives. */
+	int nextTradeId = 1
+	/** The single pending entry, close or rebalance, or `na`. */
+	Order pending = na
+	/** The single attached exit, or `na`. */
+	Order attachedExit = na
+	/** Command id of the entry behind the open position, or `na` when flat. */
+	string activeEntryId = na
+	/** Side of that entry, or `na`. */
+	Side activeEntrySide = na
+	/** Bar index where that entry filled, or `-1`. */
+	int activeEntryBar = -1
+	/**
+	 * Bar index of the latest scheduled match; a new bar resets the fill
+	 * count.
+	 */
+	int matchedBarIndex = -1
+	/** Scheduled fills made on the current bar; matching stops at two. */
+	int fillsThisBar = 0
+	/**
+	 * Whether a reversal closed the old position and still owes its opening
+	 * fill.
+	 */
+	bool reversalPending = false
+	/** Reference price for completing that reversal on the same bar. */
+	float reversalReferencePrice = na
+	/** Whether that reversal started during close processing. */
+	bool reversalAtClose = false
+	/**
+	 * Whether the reversal's closing fill already paid a cash-per-order
+	 * commission.
+	 */
+	bool reversalOrderFeePaid = false
+	/** Bar index of the latest path match of the pending command. */
+	int pathBarIndex = -1
+	/** Whether the pending command filled during that path match. */
+	bool pathPrimaryFilled = false
+	/** Path segment, from `0` to `3`, where that fill happened. */
+	int pathCursorSegment = 0
+	/** Price on the path where that fill happened. */
+	float pathCursorPrice = na
+	/** Whether the attached exit's trailing stop is active. */
+	bool trailActivated = false
+	/** Most favorable price reached since the trailing stop activated. */
+	float trailBestPrice = na
+	/** Current trailing stop level. */
+	float trailStopPrice = na
+	/** Whether a path exit match is running, which permits trailing exits. */
+	bool matchingPathExit = false
+	/** Whether the latest OHLC match filled a stop entry inside the bar, after its open. */
+	bool entryFilledIntrabar = false
+
+	/** Whether a pending command or an attached exit is waiting. */
+	bool has_pending() const =>
+		not na(this.pending) or not na(this.attachedExit)
+
+	/** Whether the pending command is an entry. */
+	bool has_pending_entry() const =>
+		not na(this.pending) and this.pending.kind == CommandKind.entry
+
+	/**
+	 * Clears the trailing-stop state.
+	 * @returns `int`: `0`.
+	 */
+	int reset_trail() =>
+		this.trailActivated := false
+		this.trailBestPrice := na
+		this.trailStopPrice := na
+		0
+
+	/**
+	 * Stop level of the attached exit: its fixed stop, its active trailing
+	 * stop, or the tighter of the two.
+	 *
+	 * In the formula, s is the exit's fixed `stop` and t the trailing stop
+	 * while it is active.
+	 * @param account account view; the position's sign decides which stop is
+	 * tighter
+	 * @returns `float`: the stop price, or `na` when there is none.
+	 * @formula
+	 * \mathit{stop} = \begin{cases}
+	 * \max(s, t) & \text{long position, both set} \\
+	 * \min(s, t) & \text{short position, both set} \\
+	 * s \text{ or } t & \text{only one set}
+	 * \end{cases}
+	 */
+	float effective_exit_stop(Account account) const =>
+		result = this.attachedExit.stop
+		if this.trailActivated and not na(this.trailStopPrice)
+			result := na(result) ? this.trailStopPrice : account.positionQuantity > 0.0 ? math.max(result, this.trailStopPrice) : math.min(result, this.trailStopPrice)
+		result
+
+	/**
+	 * Applies adverse slippage: a buy fills above `referencePrice`, a sell
+	 * below.
+	 *
+	 * In the formula, r is `referencePrice` and v is `slippageValue`, a rate
+	 * or a number of ticks. `match_exit` also keeps a tick-slipped exit price
+	 * at one tick or more.
+	 * @param referencePrice matched price before slippage
+	 * @param side side of the fill
+	 * @returns `float`: the execution price.
+	 * @formula
+	 * p = \begin{cases}
+	 * r \cdot (1 + v) & \text{buy, rate slippage} \\
+	 * r \cdot (1 - v) & \text{sell, rate slippage} \\
+	 * r + v \cdot \mathit{tickSize} & \text{buy, tick slippage} \\
+	 * r - v \cdot \mathit{tickSize} & \text{sell, tick slippage}
+	 * \end{cases}
+	 */
+	float execution_price(float referencePrice, Side side) const =>
+		isBuy = side == Side.buy
+		if this.slippageKind == SlippageKind.ticks
+			adjustment = this.slippageValue * this.tickSize
+			isBuy ? referencePrice + adjustment : referencePrice - adjustment
+		else
+			multiplier = isBuy ? 1.0 + this.slippageValue : 1.0 - this.slippageValue
+			referencePrice * multiplier
+
+	/**
+	 * Fee for one fill under the broker's commission setting.
+	 *
+	 * In the formula, c is `commissionValue`. The notional is the quantity
+	 * times the execution price, after slippage. Under `cashPerOrder`, the
+	 * broker charges the opening fill of a reversal nothing instead, because
+	 * the closing fill of the same order already paid.
+	 * @param quantity filled quantity
+	 * @param notional filled notional
+	 * @returns `float`: the fee.
+	 * @formula
+	 * \mathit{fee} = \begin{cases}
+	 * c \cdot \mathit{notional} & \text{rate} \\
+	 * c \cdot \mathit{quantity} & \text{cashPerContract} \\
+	 * c & \text{cashPerOrder}
+	 * \end{cases}
+	 */
+	float commission_for(float quantity, float notional) const =>
+		this.commissionKind == CommissionKind.cashPerContract ? quantity * this.commissionValue : this.commissionKind == CommissionKind.cashPerOrder ? this.commissionValue : notional * this.commissionValue
+
+	/**
+	 * Quantity whose notional plus commission spends all of `buyingPower`.
+	 *
+	 * Sizes entries that set no size, with cash for a buy and equity for a
+	 * sell as `buyingPower`, and caps rebalance buys. Each case solves
+	 * `quantity * price + fee = buyingPower` for the quantity. In the formula,
+	 * C is `buyingPower`, p is `price`, the execution price after slippage,
+	 * and c is `commissionValue`.
+	 * @param price execution price
+	 * @param buyingPower capital to spend
+	 * @returns `float`: the quantity.
+	 * @formula
+	 * q = \begin{cases}
+	 * \dfrac{C}{p \cdot (1 + c)} & \text{rate} \\[2ex]
+	 * \dfrac{C}{p + c} & \text{cashPerContract} \\[2ex]
+	 * \dfrac{C - c}{p} & \text{cashPerOrder}
+	 * \end{cases}
+	 */
+	float default_buy_quantity(float price, float buyingPower) const =>
+		this.commissionKind == CommissionKind.cashPerContract ? buyingPower / (price + this.commissionValue) : this.commissionKind == CommissionKind.cashPerOrder ? (buyingPower - this.commissionValue) / price : buyingPower / (price * (1.0 + this.commissionValue))
+
+	/**
+	 * Account equity with the position valued at `referencePrice`.
+	 *
+	 * The broker uses the fill's reference price, before slippage, so equity
+	 * for sizing and capital checks does not include the fill's own slippage.
+	 * @param referencePrice price that values the position
+	 * @param account account view
+	 * @returns `float`: `buyingPower` plus the position's value.
+	 * @formula
+	 * \mathit{equity} = \mathit{buyingPower}
+	 * + \mathit{positionQuantity} \cdot \mathit{referencePrice}
+	 */
+	float equity_at(float referencePrice, Account account) const =>
+		account.buyingPower + account.positionQuantity * referencePrice
+
+	/**
+	 * Quantity whose notional plus commission equals `budget`.
+	 *
+	 * Sizes `cashBudget` entries and commission-inclusive `equityPercent`
+	 * entries. Each case solves `quantity * price + fee = budget` for the
+	 * quantity. In the formula, C is `budget`, p is `price`, the execution
+	 * price after slippage, and c is `commissionValue`.
+	 * @param price execution price
+	 * @param budget cash to spend
+	 * @returns `float`: the quantity.
+	 * @formula
+	 * q = \begin{cases}
+	 * \dfrac{C}{p \cdot (1 + c)} & \text{rate} \\[2ex]
+	 * \dfrac{C}{p + c} & \text{cashPerContract} \\[2ex]
+	 * \dfrac{C - c}{p} & \text{cashPerOrder}
+	 * \end{cases}
+	 */
+	float budgeted_entry_quantity(float price, float budget) const =>
+		this.commissionKind == CommissionKind.cashPerContract ? budget / (price + this.commissionValue) : this.commissionKind == CommissionKind.cashPerOrder ? (budget - this.commissionValue) / price : budget / (price * (1.0 + this.commissionValue))
+
+	/**
+	 * Whether the commission and slippage settings are usable.
+	 *
+	 * Kinds must be known and values not `na` or negative; rate slippage
+	 * must be below `1`, and tick slippage needs a tick size that is not `na`
+	 * or negative, and positive when the tick count is not zero.
+	 */
+	bool configuration_valid() const =>
+		commissionKindValid = this.commissionKind == CommissionKind.rate or this.commissionKind == CommissionKind.cashPerContract or this.commissionKind == CommissionKind.cashPerOrder
+		commissionValueValid = not na(this.commissionValue) and this.commissionValue >= 0.0
+		slippageKindValid = this.slippageKind == SlippageKind.rate or this.slippageKind == SlippageKind.ticks
+		slippageValueValid = not na(this.slippageValue) and this.slippageValue >= 0.0 and (this.slippageKind != SlippageKind.rate or this.slippageValue < 1.0)
+		tickSizeValid = this.slippageKind != SlippageKind.ticks or not na(this.tickSize) and this.tickSize >= 0.0 and (this.slippageValue == 0.0 or this.tickSize > 0.0)
+		commissionKindValid and commissionValueValid and slippageKindValid and slippageValueValid and tickSizeValid
+
+	/**
+	 * Accepts an entry, close or rebalance as the single pending command.
+	 *
+	 * An entry with a `stop` becomes a stop order and anything else a market
+	 * order. A pending stop entry is replaced by a stop entry with the same
+	 * id, and a pending rebalance by a rebalance with the same id; the old
+	 * order is cancelled. It rejects on the spot only a wrong kind or side, an
+	 * invalid stop or rebalance target, an entry on the open position's side
+	 * under another command id, and a command that would need a second
+	 * pending order. Size, settings and capital are checked on the bar the
+	 * order would fill: a command with a negative quantity, for example, is
+	 * accepted here and rejected there; see {@link broker.Rejection}. Called
+	 * by the coordinators' `entry`, `close` and `rebalance`.
+	 * @param command command to submit
+	 * @returns `broker.Order`: the accepted order, or `na` when rejected.
+	 */
+	Order submit(Command command) =>
+		Order order = na
+		kindValid = command.kind == CommandKind.entry or command.kind == CommandKind.close or command.kind == CommandKind.rebalance
+		sideValid = command.kind == CommandKind.rebalance or command.side == Side.buy or command.side == Side.sell
+		stopValid = command.kind != CommandKind.entry or na(command.stop) or command.stop > 0.0
+		targetValid = command.kind != CommandKind.rebalance or not na(command.positionTarget) and not na(command.positionTarget.value) and (command.positionTarget.kind == PositionTargetKind.quantity or command.positionTarget.kind == PositionTargetKind.percentOfEquity and math.abs(command.positionTarget.value) <= 100.0)
+		if not kindValid or not sideValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.invalidAccountState)
+		else if not stopValid or not targetValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.invalidPrice)
+		else if command.kind == CommandKind.entry and not na(this.activeEntryId) and command.side == this.activeEntrySide and command.commandId != this.activeEntryId
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.entryIdMismatch)
+		else
+			canReplacePendingStop = not na(this.pending) and command.kind == CommandKind.entry and this.pending.kind == CommandKind.entry and command.commandId == this.pending.commandId and not na(command.stop) and this.pending.orderType == OrderType.stop
+			canReplaceTarget = not na(this.pending) and command.kind == CommandKind.rebalance and this.pending.kind == CommandKind.rebalance and command.commandId == this.pending.commandId
+			if na(this.pending) or canReplacePendingStop or canReplaceTarget
+				replaced = canReplacePendingStop or canReplaceTarget ? this.pending : na
+				orderType = command.kind == CommandKind.entry and not na(command.stop) ? OrderType.stop : OrderType.market
+				order := Order.new(this.nextOrderId, command.commandId, command.side, command.signalBarIndex, command.kind, command.quantity, command.notional, command.fromEntry, command.stop, command.activateOnEntryBar, command.target, command.cashBudget, orderType, command.equityPercent, command.commissionIncluded, command.positionTarget)
+				this.nextOrderId := this.nextOrderId + 1
+				this.pending := order
+				if not na(replaced)
+					emit.append "broker.OrderCancelled" OrderCancelled.new(replaced)
+				emit.append "broker.OrderSubmitted" OrderSubmitted.new(order)
+			else
+				emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.pendingOrder)
+		order
+
+	/**
+	 * Attaches a stop, target, bracket or trailing exit to the pending or open
+	 * entry named by `fromEntry`.
+	 *
+	 * It needs a stop, a target or a trailing stop (`trailPrice` with
+	 * `trailOffset`), all positive, with a long exit's stop below its target
+	 * and a short exit's above. It replaces an attached exit only when both
+	 * the command id and the entry match. Called by `exit` of
+	 * {@link trade.OhlcTrade} and {@link trade.PathTrade}.
+	 * @param command exit command
+	 * @returns `broker.Order`: the accepted exit order, or `na` when rejected.
+	 */
+	Order submit_exit(Command command) =>
+		Order order = na
+		stopPresent = not na(command.stop)
+		targetPresent = not na(command.target)
+		trailPricePresent = not na(command.trailPrice)
+		trailOffsetPresent = not na(command.trailOffset)
+		trailPresent = trailPricePresent and trailOffsetPresent
+		pendingEntryMatches = this.has_pending_entry() and not na(command.fromEntry) and this.pending.commandId == command.fromEntry
+		activeEntryMatches = not na(this.activeEntryId) and not na(command.fromEntry) and this.activeEntryId == command.fromEntry
+		entryMatches = pendingEntryMatches or activeEntryMatches
+		entrySide = pendingEntryMatches ? this.pending.side : this.activeEntrySide
+		exitSide = entrySide == Side.sell ? Side.buy : Side.sell
+		isLong = entrySide == Side.buy
+		orderedPrices = not stopPresent or not targetPresent or isLong and command.stop < command.target or not isLong and command.target < command.stop
+		pricesValid = (stopPresent or targetPresent or trailPresent) and trailPricePresent == trailOffsetPresent and (not stopPresent or command.stop > 0.0) and (not targetPresent or command.target > 0.0) and (not trailPresent or command.trailPrice > 0.0 and command.trailOffset > 0.0) and orderedPrices
+		canReplace = na(this.attachedExit) or this.attachedExit.commandId == command.commandId and this.attachedExit.fromEntry == command.fromEntry
+		// The entry comes first: which prices are valid depends on its side.
+		if command.kind != CommandKind.exit or not entryMatches
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.invalidAccountState)
+		else if not pricesValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.invalidPrice)
+		else if not canReplace
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, command.signalBarIndex, Rejection.pendingOrder)
+		else
+			replaced = this.attachedExit
+			orderType = targetPresent and (stopPresent or trailPresent) ? OrderType.bracket : targetPresent ? OrderType.target : OrderType.stop
+			order := Order.new(this.nextOrderId, command.commandId, exitSide, command.signalBarIndex, command.kind, command.quantity, command.notional, command.fromEntry, command.stop, command.activateOnEntryBar, command.target, command.cashBudget, orderType, command.equityPercent, command.commissionIncluded, command.positionTarget, command.trailPrice, command.trailOffset)
+			this.nextOrderId := this.nextOrderId + 1
+			this.attachedExit := order
+			this.reset_trail()
+			if not na(replaced)
+				emit.append "broker.OrderCancelled" OrderCancelled.new(replaced)
+			emit.append "broker.OrderSubmitted" OrderSubmitted.new(order)
+		order
+
+	/**
+	 * Cancels the pending command and the attached exit that have this command
+	 * id.
+	 *
+	 * Cancelling a pending entry also cancels the exit attached to it, unless
+	 * that exit protects the open position of the same entry id. Called by the
+	 * coordinators' `cancel`.
+	 * @param commandId command id to cancel
+	 * @returns `int`: the number of orders cancelled, at most `2`.
+	 */
+	int cancel(string commandId) =>
+		cancelled = 0
+		if not na(this.pending) and this.pending.commandId == commandId
+			cancelledPending = this.pending
+			Order noPending = na
+			this.pending := noPending
+			this.reversalPending := false
+			this.reversalReferencePrice := na
+			this.reversalAtClose := false
+			this.reversalOrderFeePaid := false
+			emit.append "broker.OrderCancelled" OrderCancelled.new(cancelledPending)
+			cancelled := cancelled + 1
+			// Its exit goes with it, unless that exit also protects the open
+			// position, which a same-id entry would only have added to.
+			protectsPosition = not na(this.activeEntryId) and this.activeEntryId == cancelledPending.commandId
+			if cancelledPending.kind == CommandKind.entry and not protectsPosition and not na(this.attachedExit) and this.attachedExit.fromEntry == cancelledPending.commandId
+				cancelledExit = this.attachedExit
+				Order noDependentExit = na
+				this.attachedExit := noDependentExit
+				this.reset_trail()
+				emit.append "broker.OrderCancelled" OrderCancelled.new(cancelledExit)
+				cancelled := cancelled + 1
+		if not na(this.attachedExit) and this.attachedExit.commandId == commandId
+			cancelledExit = this.attachedExit
+			Order noExit = na
+			this.attachedExit := noExit
+			this.reset_trail()
+			emit.append "broker.OrderCancelled" OrderCancelled.new(cancelledExit)
+			cancelled := cancelled + 1
+		cancelled
+
+	/**
+	 * Emits an {@link broker.OrderRejected} event without changing any order.
+	 *
+	 * Called by {@link trade.LotTrade} for commands it refuses before
+	 * execution.
+	 * @param commandId id of the refused command
+	 * @param side side of the refused command
+	 * @param barIndex bar index of the refusal
+	 * @param reason why it was refused
+	 * @returns `int`: `0`.
+	 */
+	int reject(string commandId, Side side, int barIndex, Rejection reason) =>
+		emit.append "broker.OrderRejected" OrderRejected.new(commandId, side, barIndex, reason)
+		0
+
+	/**
+	 * Whether a closing stop lies within the bar's range: a sell when
+	 * `lowPrice` is at or below the stop, a buy when `highPrice` is at or
+	 * above it.
+	 * @param closeSide side of the closing order, not of the position
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param stopPrice stop level
+	 * @returns `bool`: `true` when touched.
+	 */
+	bool stop_touched(Side closeSide, float highPrice, float lowPrice, float stopPrice) const =>
+		closeSide == Side.sell and lowPrice <= stopPrice or closeSide == Side.buy and highPrice >= stopPrice
+
+	/**
+	 * Executes a close command if the bar touches its stop, filling at the
+	 * stop or, after a gap past it, at the open.
+	 *
+	 * Execution then follows `execute_at_close`. An untouched stop, or a
+	 * command that is not a close, returns `na` without an event or a new id;
+	 * a touched stop that is not positive is rejected with `invalidPrice`.
+	 * Called by `close_trade_at_stop` of {@link trade.LotTrade}.
+	 * @param command close command naming the lot in `tradeId`
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param stopPrice stop level
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill execute_if_stop_touched(Command command, float openPrice, float highPrice, float lowPrice, float stopPrice, Account account, int barIndex) =>
+		Fill execution = na
+		isSellClose = command.side == Side.sell
+		isBuyClose = command.side == Side.buy
+		touched = command.kind == CommandKind.close and this.stop_touched(command.side, highPrice, lowPrice, stopPrice)
+		if touched
+			if stopPrice <= 0.0
+				this.reject(command.commandId, command.side, barIndex, Rejection.invalidPrice)
+			else
+				referencePrice = isSellClose ? (openPrice <= stopPrice ? openPrice : stopPrice) : (openPrice >= stopPrice ? openPrice : stopPrice)
+				execution := this.execute_at_close(command, referencePrice, account, barIndex)
+		execution
+
+	/**
+	 * Executes an entry or close command at once, at `closePrice` plus
+	 * slippage.
+	 *
+	 * The command needs exactly one positive `quantity` or `notional`. An
+	 * entry needs pyramiding capacity and, unless its margin is `0`, enough
+	 * capital, and gets a new stable trade id; a close needs a positive
+	 * `tradeId` and the side opposite the open position, and has no capital
+	 * check. Emits {@link broker.OrderSubmitted} and
+	 * {@link broker.FillExecuted} on success. Called by `entry` and
+	 * `close_trade` of {@link trade.LotTrade}.
+	 *
+	 * In the formula, p is the execution price of `closePrice`, m is the
+	 * account's `marginLong` for a buy and `marginShort` for a sell, and A is
+	 * the cash for a buy and the equity at `closePrice` for a sell.
+	 * @param command entry or close command
+	 * @param closePrice the bar's close, used as the reference price
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na` when rejected.
+	 * @formula
+	 * \begin{aligned}
+	 * q &= \begin{cases}
+	 * \mathit{quantity} & \text{quantity set} \\
+	 * \mathit{notional} / p & \text{notional set}
+	 * \end{cases} \\[1ex]
+	 * &\text{an entry needs } m = 0 \text{ or }
+	 * q \cdot p \cdot m / 100 + \mathit{fee} \le A
+	 * \end{aligned}
+	 */
+	Fill execute_at_close(Command command, float closePrice, Account account, int barIndex) =>
+		Fill execution = na
+		kindValid = command.kind == CommandKind.entry or command.kind == CommandKind.close
+		sideValid = command.side == Side.buy or command.side == Side.sell
+		hasExplicitQuantity = not na(command.quantity)
+		hasExplicitNotional = not na(command.notional)
+		sizeValid = (hasExplicitQuantity ? 1 : 0) + (hasExplicitNotional ? 1 : 0) == 1 and (not hasExplicitQuantity or command.quantity > 0.0) and (not hasExplicitNotional or command.notional > 0.0)
+		if not kindValid or not sideValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, barIndex, Rejection.invalidAccountState)
+		else if not sizeValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, barIndex, Rejection.invalidQuantity)
+		else if not this.configuration_valid() or not account.configurationValid
+			emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, barIndex, Rejection.invalidConfiguration)
+		else
+			price = this.execution_price(closePrice, command.side)
+			quantityPrice = price > 0.0 ? price : 1.0
+			quantity = hasExplicitQuantity ? command.quantity : command.notional / quantityPrice
+			notional = quantity * price
+			fee = this.commission_for(quantity, notional)
+			entryCapacity = account.openEntryCount < account.pyramiding
+			closeSideValid = account.positionQuantity > 0.0 and command.side == Side.sell or account.positionQuantity < 0.0 and command.side == Side.buy
+			accountStateValid = command.kind == CommandKind.entry ? entryCapacity : command.tradeId > 0 and closeSideValid
+			marginRate = command.side == Side.buy ? account.marginLong : account.marginShort
+			capitalAvailable = command.side == Side.buy ? account.buyingPower : this.equity_at(closePrice, account)
+			// A size taken from a notional costs that notional; q * p could round
+			// past it and reject an order that spends exactly the capital.
+			sizedNotional = hasExplicitNotional ? command.notional : notional
+			capitalRequired = sizedNotional * marginRate / 100.0 + fee
+			capitalValid = command.kind == CommandKind.close or marginRate == 0.0 or capitalAvailable >= capitalRequired
+			if accountStateValid and capitalValid and closePrice > 0.0 and price > 0.0 and quantity > 0.0 and fee >= 0.0
+				tradeId = command.kind == CommandKind.entry ? this.nextTradeId : command.tradeId
+				if command.kind == CommandKind.entry
+					this.nextTradeId := this.nextTradeId + 1
+				order = Order.new(this.nextOrderId, command.commandId, command.side, command.signalBarIndex, command.kind, command.quantity, command.notional, command.fromEntry, command.stop, command.activateOnEntryBar, command.target, command.cashBudget, OrderType.market, command.equityPercent, command.commissionIncluded, command.positionTarget, command.trailPrice, command.trailOffset, tradeId)
+				this.nextOrderId := this.nextOrderId + 1
+				emit.append "broker.OrderSubmitted" OrderSubmitted.new(order)
+				execution := Fill.new(this.nextFillId, order.id, order.commandId, order.side, barIndex, closePrice, price, quantity, notional, fee, OrderType.market, command.kind, tradeId)
+				this.nextFillId := this.nextFillId + 1
+				emit.append "broker.FillExecuted" FillExecuted.new(execution)
+			else
+				emit.append "broker.OrderRejected" OrderRejected.new(command.commandId, command.side, barIndex, Rejection.invalidAccountState)
+		execution
+
+	/**
+	 * Attempts to fill the pending command at `referencePrice`; the step
+	 * shared by the scheduled matching methods.
+	 *
+	 * A command is eligible on any bar after its signal bar, or from its
+	 * signal bar on during close processing with `processOrdersOnClose` set,
+	 * and only while the bar has fewer than two fills. Once attempted, it
+	 * stops being pending whether it filled or was rejected, unless a reversal
+	 * still owes its opening fill. An entry against an opposite position first
+	 * closes the whole position; its opening fill is sized from the account
+	 * after the portfolio applies that close.
+	 *
+	 * In the formula, r is `referencePrice` and p its execution price after
+	 * slippage; B is the account's cash, Q its signed position and E its
+	 * equity at r. A is the available capital, B for a buy and E for a sell,
+	 * and m the account's `marginLong` for a buy and `marginShort` for a
+	 * sell. `D(C)` is the quantity whose notional plus fee is C at p, from
+	 * {@link broker.BrokerEmulator.default_buy_quantity}; for the opening
+	 * fill of a reversal under `cashPerOrder` it is `C / p`. Closes and the
+	 * closing fill of a reversal have no capital check. Every fill also needs
+	 * a positive price and quantity.
+	 *
+	 * For a rebalance, v is the target's value and T the target quantity.
+	 * When `|T - Q|` is at most `0.0000001`, the order is cancelled. When the
+	 * cap does not cut the quantity and m is not `0`, a rebalance fill that
+	 * grows the exposure needs `q_open * p * m / 100 + fee + s` at most E if
+	 * the position ends short or crosses zero, else at most B. Here `q_open`
+	 * is the quantity the fill opens, and s is
+	 * `min(|Q|, q_rebalance) * |p - r|` when the fill crosses zero and `0`
+	 * otherwise.
+	 * @param referencePrice matched price before slippage
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @param atClose whether this is close processing
+	 * @param priceTriggered whether the caller's trigger check passed
+	 * @param reversalContinuation whether this call completes a reversal
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 * @formula
+	 * \begin{aligned}
+	 * E &= B + Q \cdot r, \qquad
+	 * P = E \cdot \mathit{equityPercent} / 100 \\[1ex]
+	 * q &= \begin{cases}
+	 * \mathit{quantity} & \text{quantity set} \\
+	 * \mathit{notional} / p & \text{notional set} \\
+	 * D(\mathit{cashBudget}) & \text{cashBudget set} \\
+	 * P / p & \text{equityPercent set} \\
+	 * D(P) & \text{equityPercent, commissionIncluded set} \\
+	 * D(B) & \text{a buy with no size set} \\
+	 * D(E) & \text{a sell with no size set} \\
+	 * |Q| & \text{a close, or a reversal's closing fill}
+	 * \end{cases} \\[1ex]
+	 * &\text{an entry with a size needs } m = 0 \text{ or } C \le A
+	 * \text{, where} \\
+	 * C &= \begin{cases}
+	 * \mathit{cashBudget} & \text{cashBudget set} \\
+	 * P & \text{equityPercent, commissionIncluded set} \\
+	 * P \cdot m / 100 + \mathit{fee} & \text{equityPercent set} \\
+	 * \mathit{notional} \cdot m / 100 + \mathit{fee} & \text{notional set} \\
+	 * q \cdot p \cdot m / 100 + \mathit{fee} & \text{otherwise}
+	 * \end{cases} \\[1ex]
+	 * &\text{an entry without a size needs } A > 0 \\[1ex]
+	 * T &= \begin{cases}
+	 * v & \text{quantity target} \\
+	 * E \cdot v / (100 \cdot r) & \text{percent target, needs } r > 0,\ E > 0
+	 * \end{cases} \\[1ex]
+	 * q_{\text{rebalance}} &= \begin{cases}
+	 * \min(T - Q,\ \max(D(B), 0))
+	 * & T > Q \ge 0 \text{ and } \mathit{marginLong} \ne 0 \\
+	 * |T - Q| & \text{otherwise}
+	 * \end{cases}
+	 * \end{aligned}
+	 */
+	Fill execute(float referencePrice, Account account, int barIndex, bool atClose, bool priceTriggered = true, bool reversalContinuation = false) =>
+		Fill execution = na
+		Order cancelledExit = na
+		if reversalContinuation
+			this.reversalPending := false
+		if this.matchedBarIndex != barIndex
+			this.matchedBarIndex := barIndex
+			this.fillsThisBar := 0
+		if not na(this.pending)
+			order = this.pending
+			eligible = atClose ? this.processOrdersOnClose and barIndex >= order.signalBarIndex : barIndex > order.signalBarIndex
+			if eligible and priceTriggered and this.fillsThisBar < 2
+				if not this.configuration_valid() or not account.configurationValid
+					emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidConfiguration)
+				else if order.kind == CommandKind.rebalance
+					referenceEquity = this.equity_at(referencePrice, account)
+					percentTargetValid = order.positionTarget.kind != PositionTargetKind.percentOfEquity or referencePrice > 0.0 and referenceEquity > 0.0
+					targetPrice = referencePrice > 0.0 ? referencePrice : 1.0
+					targetQuantity = order.positionTarget.kind == PositionTargetKind.quantity ? order.positionTarget.value : referenceEquity * math.abs(order.positionTarget.value) / 100.0 / targetPrice * (order.positionTarget.value < 0.0 ? -1.0 : 1.0)
+					delta = targetQuantity - account.positionQuantity
+					if not percentTargetValid
+						emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidAccountState)
+					else if math.abs(delta) > 0.0000001
+						fillSide = delta > 0.0 ? Side.buy : Side.sell
+						price = this.execution_price(referencePrice, fillSide)
+						requestedQuantity = math.abs(delta)
+						buyLimited = account.positionQuantity >= 0.0 and fillSide == Side.buy and account.marginLong != 0.0
+						buyCapacity = buyLimited ? math.max(this.default_buy_quantity(price, account.buyingPower), 0.0) : requestedQuantity
+						quantity = math.min(requestedQuantity, buyCapacity)
+						notional = quantity * price
+						fee = this.commission_for(quantity, notional)
+						filledDelta = fillSide == Side.buy ? quantity : -quantity
+						projectedQuantity = account.positionQuantity + filledDelta
+						if math.abs(projectedQuantity) <= 0.0000001
+							projectedQuantity := 0.0
+						crossesPosition = account.positionQuantity * projectedQuantity < 0.0
+						increasesExposure = math.abs(projectedQuantity) > math.abs(account.positionQuantity) or crossesPosition
+						marginRate = projectedQuantity < 0.0 ? account.marginShort : account.marginLong
+						capitalAvailable = crossesPosition or projectedQuantity < 0.0 ? referenceEquity : account.buyingPower
+						openingQuantity = crossesPosition ? math.abs(projectedQuantity) : math.max(math.abs(projectedQuantity) - math.abs(account.positionQuantity), 0.0)
+						closingSlippageCost = crossesPosition ? math.min(math.abs(account.positionQuantity), quantity) * math.abs(price - referencePrice) : 0.0
+						capitalRequired = openingQuantity * price * marginRate / 100.0 + fee + closingSlippageCost
+						// A buy that reaches the buying power spends it by construction;
+						// recomputing its cost could only add rounding and reject it.
+						capped = buyLimited and quantity >= buyCapacity
+						capitalValid = capped or not increasesExposure or marginRate == 0.0 or capitalAvailable >= capitalRequired
+						if capitalValid and quantity > 0.0 and price > 0.0 and fee >= 0.0
+							execution := Fill.new(this.nextFillId, order.id, order.commandId, fillSide, barIndex, referencePrice, price, quantity, notional, fee, order.orderType, CommandKind.rebalance)
+							this.nextFillId := this.nextFillId + 1
+							this.fillsThisBar := this.fillsThisBar + 1
+							crossedOrClosed = account.positionQuantity != 0.0 and (projectedQuantity == 0.0 or account.positionQuantity * projectedQuantity < 0.0)
+							if crossedOrClosed
+								cancelledExit := this.attachedExit
+								Order noExit = na
+								this.attachedExit := noExit
+								this.reset_trail()
+							if projectedQuantity == 0.0
+								string noEntry = na
+								Side noEntrySide = na
+								this.activeEntryId := noEntry
+								this.activeEntrySide := noEntrySide
+								this.activeEntryBar := -1
+							else if account.positionQuantity == 0.0 or account.positionQuantity * projectedQuantity < 0.0 or na(this.activeEntryId)
+								this.activeEntryId := order.commandId
+								this.activeEntrySide := projectedQuantity > 0.0 ? Side.buy : Side.sell
+								this.activeEntryBar := barIndex
+							emit.append "broker.FillExecuted" FillExecuted.new(execution)
+							if not na(cancelledExit)
+								emit.append "broker.OrderCancelled" OrderCancelled.new(cancelledExit)
+						else
+							emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, fillSide, barIndex, Rejection.invalidAccountState)
+					else
+						emit.append "broker.OrderCancelled" OrderCancelled.new(order)
+				else
+					hasExplicitQuantity = not na(order.quantity)
+					hasExplicitNotional = not na(order.notional)
+					hasCashBudget = not na(order.cashBudget)
+					hasEquityPercent = not na(order.equityPercent)
+					sizeKinds = (hasExplicitQuantity ? 1 : 0) + (hasExplicitNotional ? 1 : 0) + (hasCashBudget ? 1 : 0) + (hasEquityPercent ? 1 : 0)
+					sizeValid = order.kind != CommandKind.entry or sizeKinds <= 1 and (not hasExplicitQuantity or order.quantity > 0.0) and (not hasExplicitNotional or order.notional > 0.0) and (not hasCashBudget or order.cashBudget > 0.0) and (not hasEquityPercent or order.equityPercent > 0.0 and order.equityPercent <= 100.0)
+					if not sizeValid
+						emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidQuantity)
+					else
+						entryDirection = order.side == Side.buy ? 1.0 : -1.0
+						isReversal = order.kind == CommandKind.entry and account.positionQuantity * entryDirection < 0.0
+						fillSide = isReversal ? (account.positionQuantity > 0.0 ? Side.sell : Side.buy) : order.side
+						price = this.execution_price(referencePrice, fillSide)
+						fillEquity = this.equity_at(referencePrice, account)
+						fillBudget = hasEquityPercent ? order.equityPercent == 100.0 ? fillEquity : fillEquity * order.equityPercent / 100.0 : na
+						orderFeeAlreadyPaid = reversalContinuation and this.reversalOrderFeePaid and this.commissionKind == CommissionKind.cashPerOrder
+						entryCapital = order.side == Side.buy ? account.buyingPower : fillEquity
+						cashBudgetQuantity = orderFeeAlreadyPaid ? order.cashBudget / price : this.budgeted_entry_quantity(price, order.cashBudget)
+						equityBudgetQuantity = orderFeeAlreadyPaid ? fillBudget / price : this.budgeted_entry_quantity(price, fillBudget)
+						defaultEntryQuantity = orderFeeAlreadyPaid ? entryCapital / price : this.default_buy_quantity(price, entryCapital)
+						entryQuantity = hasExplicitQuantity ? order.quantity : hasExplicitNotional ? order.notional / price : hasCashBudget ? cashBudgetQuantity : hasEquityPercent ? (order.commissionIncluded ? equityBudgetQuantity : fillBudget / price) : defaultEntryQuantity
+						quantity = isReversal or order.kind == CommandKind.close ? math.abs(account.positionQuantity) : entryQuantity
+						notional = quantity * price
+						fee = orderFeeAlreadyPaid ? 0.0 : this.commission_for(quantity, notional)
+						entryCapacity = account.openEntryCount < account.pyramiding
+						sameEntryDirection = account.positionQuantity == 0.0 or account.positionQuantity * entryDirection > 0.0
+						closeSideValid = account.positionQuantity > 0.0 and order.side == Side.sell or account.positionQuantity < 0.0 and order.side == Side.buy
+						accountStateValid = order.kind == CommandKind.entry ? (isReversal or sameEntryDirection and entryCapacity) : order.kind == CommandKind.close and closeSideValid
+						marginRate = order.side == Side.buy ? account.marginLong : account.marginShort
+						capitalAvailable = order.side == Side.buy ? account.buyingPower : fillEquity
+						// A size taken from a budget or a notional costs that amount; q * p
+						// could round past it and reject an order that spends exactly the
+						// capital, such as percentOfEquity(100) without commission.
+						sizedNotional = hasEquityPercent ? fillBudget : hasExplicitNotional ? order.notional : notional
+						marginRequired = sizedNotional * marginRate / 100.0 + fee
+						requiredCapital = hasCashBudget or hasEquityPercent and order.commissionIncluded ? (hasCashBudget ? order.cashBudget : fillBudget) : marginRequired
+						hasExplicitSize = sizeKinds > 0
+						capitalValid = isReversal or order.kind == CommandKind.close or (hasExplicitSize ? marginRate == 0.0 or capitalAvailable >= requiredCapital : capitalAvailable > 0.0)
+						if accountStateValid and capitalValid and quantity > 0.0 and price > 0.0 and fee >= 0.0
+							executionKind = isReversal ? CommandKind.close : order.kind
+							execution := Fill.new(this.nextFillId, order.id, order.commandId, fillSide, barIndex, referencePrice, price, quantity, notional, fee, order.orderType, executionKind)
+							this.nextFillId := this.nextFillId + 1
+							this.fillsThisBar := this.fillsThisBar + 1
+							if order.kind == CommandKind.entry and not isReversal
+								if account.positionQuantity == 0.0 or na(this.activeEntryId) or this.activeEntryId != order.commandId
+									this.activeEntryId := order.commandId
+									this.activeEntrySide := order.side
+									this.activeEntryBar := barIndex
+							else
+								keepsReversalExit = isReversal and not na(this.attachedExit) and this.attachedExit.fromEntry == order.commandId and this.attachedExit.side != order.side
+								if not keepsReversalExit
+									cancelledExit := this.attachedExit
+									Order noExit = na
+									this.attachedExit := noExit
+									this.reset_trail()
+								string noEntry = na
+								Side noEntrySide = na
+								this.activeEntryId := noEntry
+								this.activeEntrySide := noEntrySide
+								if isReversal
+									this.reversalPending := true
+									this.reversalReferencePrice := referencePrice
+									this.reversalAtClose := atClose
+									this.reversalOrderFeePaid := this.commissionKind == CommissionKind.cashPerOrder
+								this.activeEntryBar := -1
+							emit.append "broker.FillExecuted" FillExecuted.new(execution)
+							if not na(cancelledExit)
+								emit.append "broker.OrderCancelled" OrderCancelled.new(cancelledExit)
+						else
+							emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidAccountState)
+				hasLiveMatchingEntry = not na(this.activeEntryId) and this.activeEntryId == order.commandId and account.positionQuantity != 0.0
+				if order.kind == CommandKind.entry and na(execution) and not hasLiveMatchingEntry and not this.reversalPending and not na(this.attachedExit) and this.attachedExit.fromEntry == order.commandId
+					orphanedExit = this.attachedExit
+					Order noOrphanedExit = na
+					this.attachedExit := noOrphanedExit
+					this.reset_trail()
+					emit.append "broker.OrderCancelled" OrderCancelled.new(orphanedExit)
+				if not this.reversalPending
+					Order empty = na
+					this.pending := empty
+		if reversalContinuation
+			this.reversalReferencePrice := na
+			this.reversalAtClose := false
+			this.reversalOrderFeePaid := false
+		execution
+
+	/**
+	 * Matches the pending command at the bar's open.
+	 *
+	 * Market orders fill at the open, and a stop entry fills there when the
+	 * open is at or past its stop; a reversal deferred from an earlier bar
+	 * completes here. Commands issued on this bar cannot fill here. Called by
+	 * `begin_bar` of {@link trade.NextOpenTrade}.
+	 * @param referencePrice the bar's open
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill on_open(float referencePrice, Account account, int barIndex) =>
+		deferredReversal = this.reversalPending and this.matchedBarIndex != barIndex
+		priceTriggered = deferredReversal or not na(this.pending) and (this.pending.orderType == OrderType.market or this.pending.orderType == OrderType.stop and (this.pending.side == Side.buy and referencePrice >= this.pending.stop or this.pending.side == Side.sell and referencePrice <= this.pending.stop))
+		this.execute(referencePrice, account, barIndex, false, priceTriggered, deferredReversal)
+
+	/**
+	 * Matches the pending command against the bar's open, high and low.
+	 *
+	 * Market orders fill at the open. A stop entry fills at the open when the
+	 * open is at or past its stop, otherwise at the stop when the high (buy)
+	 * or low (sell) reaches it. A reversal deferred from an earlier bar
+	 * completes at the open. Called by `begin_bar` of {@link trade.OhlcTrade}.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill match_pending(float openPrice, float highPrice, float lowPrice, Account account, int barIndex) =>
+		Fill execution = na
+		this.entryFilledIntrabar := false
+		if not na(this.pending)
+			deferredReversal = this.reversalPending and this.matchedBarIndex != barIndex
+			if deferredReversal
+				execution := this.execute(openPrice, account, barIndex, false, true, true)
+			else
+				isMarket = this.pending.orderType == OrderType.market
+				isBuy = this.pending.side == Side.buy
+				gapTriggered = this.pending.orderType == OrderType.stop and (isBuy and openPrice >= this.pending.stop or not isBuy and openPrice <= this.pending.stop)
+				intrabarTriggered = this.pending.orderType == OrderType.stop and not gapTriggered and (isBuy and highPrice >= this.pending.stop or not isBuy and lowPrice <= this.pending.stop)
+				triggered = isMarket or gapTriggered or intrabarTriggered
+				referencePrice = isMarket or gapTriggered ? openPrice : this.pending.stop
+				execution := this.execute(referencePrice, account, barIndex, false, triggered)
+				this.entryFilledIntrabar := not na(execution) and intrabarTriggered
+		execution
+
+	/**
+	 * Matches the pending command along the bar's path
+	 * `open -> nearer extreme -> farther extreme -> close`.
+	 *
+	 * The extreme nearer the open comes first, and the low on a tie. Market
+	 * orders fill at the open; a stop entry fills at the open on a gap,
+	 * otherwise at its stop on the first segment that reaches it. The fill's
+	 * place on the path is recorded so `match_path_exit` continues from there.
+	 * Called by `begin_bar` of {@link trade.PathTrade}.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param closePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill match_path_primary(float openPrice, float highPrice, float lowPrice, float closePrice, Account account, int barIndex) =>
+		this.pathBarIndex := barIndex
+		this.pathPrimaryFilled := false
+		this.pathCursorSegment := 0
+		this.pathCursorPrice := openPrice
+		highFirst = math.abs(highPrice - openPrice) < math.abs(openPrice - lowPrice)
+		firstExtreme = highFirst ? highPrice : lowPrice
+		secondExtreme = highFirst ? lowPrice : highPrice
+		triggerSegment = 0
+		Fill execution = na
+		deferredReversal = this.reversalPending and this.matchedBarIndex != barIndex
+		if deferredReversal
+			execution := this.execute(openPrice, account, barIndex, false, true, true)
+		else
+			triggered = false
+			float referencePrice = na
+			if not na(this.pending) and barIndex > this.pending.signalBarIndex
+				if this.pending.orderType == OrderType.market
+					triggered := true
+					referencePrice := openPrice
+				else
+					isBuy = this.pending.side == Side.buy
+					gapTriggered = isBuy ? openPrice >= this.pending.stop : openPrice <= this.pending.stop
+					if gapTriggered
+						triggered := true
+						referencePrice := openPrice
+					else
+						firstCross = isBuy ? openPrice <= this.pending.stop and firstExtreme >= this.pending.stop : openPrice >= this.pending.stop and firstExtreme <= this.pending.stop
+						secondCross = isBuy ? firstExtreme <= this.pending.stop and secondExtreme >= this.pending.stop : firstExtreme >= this.pending.stop and secondExtreme <= this.pending.stop
+						thirdCross = isBuy ? secondExtreme <= this.pending.stop and closePrice >= this.pending.stop : secondExtreme >= this.pending.stop and closePrice <= this.pending.stop
+						if firstCross
+							triggered := true
+							referencePrice := this.pending.stop
+							triggerSegment := 1
+						else if secondCross
+							triggered := true
+							referencePrice := this.pending.stop
+							triggerSegment := 2
+						else if thirdCross
+							triggered := true
+							referencePrice := this.pending.stop
+							triggerSegment := 3
+			if triggered
+				execution := this.execute(referencePrice, account, barIndex, false, true)
+		if not na(execution)
+			this.pathPrimaryFilled := true
+			this.pathCursorSegment := triggerSegment
+			this.pathCursorPrice := execution.referencePrice
+		execution
+
+	/**
+	 * Completes a reversal's opening fill on the same bar, at the closing
+	 * fill's reference price.
+	 *
+	 * The coordinators call it right after the portfolio applies the first
+	 * fill, so sizing sees the refreshed account. It does nothing without a
+	 * pending reversal, or when the bar already has two fills; the reversal
+	 * then completes at the next open.
+	 * @param account account view refreshed after the closing fill
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the opening fill, or `na`.
+	 */
+	Fill continue_reversal(Account account, int barIndex) =>
+		Fill execution = na
+		if this.reversalPending and not na(this.pending) and this.fillsThisBar < 2
+			execution := this.execute(this.reversalReferencePrice, account, barIndex, this.reversalAtClose, true, true)
+			this.reversalReferencePrice := na
+			this.reversalAtClose := false
+		execution
+
+	/**
+	 * Matches the attached exit against the bar's open, high and low, closing
+	 * the whole position.
+	 *
+	 * The exit is live while its entry holds the position, from the bar after
+	 * the entry fill unless `activateOnEntryBar` is set. A gap past the stop
+	 * or target fills at the open; otherwise a touched level fills at that
+	 * level, and when both are touched, the side whose extreme is nearer the
+	 * open wins, ties going to the stop. A triggered exit is removed even if
+	 * its fill is rejected, and outside `match_path_exit` a trailing exit is
+	 * rejected with `invalidAccountState` and removed. Tick slippage cannot
+	 * take the exit price below one tick. Called by `begin_bar` of
+	 * {@link trade.OhlcTrade}.
+	 *
+	 * In the formula, S is the stop from
+	 * {@link broker.BrokerEmulator.effective_exit_stop} and G the target. For
+	 * a long position the open is past S at or below it and past G at or
+	 * above it, `d_stop` is `open - low` and `d_target` is `high - open`; a
+	 * short position mirrors this.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the exit fill, or `na`.
+	 * @formula
+	 * \begin{aligned}
+	 * r &= \begin{cases}
+	 * \mathit{openPrice} & \text{the open is past } S \text{ or } G \\
+	 * G & \text{only } G \text{ reached, or both and }
+	 * d_{\text{target}} < d_{\text{stop}} \\
+	 * S & \text{otherwise}
+	 * \end{cases} \\[1ex]
+	 * p &= \begin{cases}
+	 * \max(\mathrm{execution\_price}(r),\ \mathit{tickSize})
+	 * & \text{tick slippage} \\
+	 * \mathrm{execution\_price}(r) & \text{rate slippage}
+	 * \end{cases}
+	 * \end{aligned}
+	 */
+	Fill match_exit(float openPrice, float highPrice, float lowPrice, Account account, int barIndex) =>
+		Fill execution = na
+		if this.matchedBarIndex != barIndex
+			this.matchedBarIndex := barIndex
+			this.fillsThisBar := 0
+		trailRequiresPath = not na(this.attachedExit) and not na(this.attachedExit.trailPrice) and not na(this.attachedExit.trailOffset)
+		if trailRequiresPath and not this.matchingPathExit
+			rejectedExit = this.attachedExit
+			this.reject(rejectedExit.commandId, rejectedExit.side, barIndex, Rejection.invalidAccountState)
+			Order noPathExit = na
+			this.attachedExit := noPathExit
+			this.reset_trail()
+		else if not na(this.attachedExit) and not na(this.activeEntryId) and this.attachedExit.fromEntry == this.activeEntryId and account.positionQuantity != 0.0 and this.fillsThisBar < 2
+			// OHLC data cannot tell whether an exit's level came before or after a
+			// stop entry that filled inside this bar, so such an exit waits for the
+			// next bar; a path match continues from the entry's fill instead.
+			sameBarAllowed = this.attachedExit.activateOnEntryBar and (this.matchingPathExit or not this.entryFilledIntrabar)
+			activationAllowed = sameBarAllowed or barIndex > this.activeEntryBar
+			effectiveStop = this.effective_exit_stop(account)
+			stopPresent = not na(effectiveStop)
+			targetPresent = not na(this.attachedExit.target)
+			isLong = account.positionQuantity > 0.0
+			gapStop = activationAllowed and stopPresent and (isLong and openPrice <= effectiveStop or not isLong and openPrice >= effectiveStop)
+			gapTarget = activationAllowed and targetPresent and (isLong and openPrice >= this.attachedExit.target or not isLong and openPrice <= this.attachedExit.target)
+			stopTouched = activationAllowed and stopPresent and (isLong and lowPrice <= effectiveStop or not isLong and highPrice >= effectiveStop)
+			targetTouched = activationAllowed and targetPresent and (isLong and highPrice >= this.attachedExit.target or not isLong and lowPrice <= this.attachedExit.target)
+			triggered = gapStop or gapTarget or stopTouched or targetTouched
+			if triggered
+				order = this.attachedExit
+				OrderType matchedType = OrderType.stop
+				float referencePrice = na
+				if gapStop or gapTarget
+					referencePrice := openPrice
+					matchedType := gapTarget ? OrderType.target : OrderType.stop
+				else if stopTouched and targetTouched
+					targetDistance = isLong ? math.abs(highPrice - openPrice) : math.abs(openPrice - lowPrice)
+					stopDistance = isLong ? math.abs(openPrice - lowPrice) : math.abs(highPrice - openPrice)
+					targetFirst = targetDistance < stopDistance
+					referencePrice := targetFirst ? order.target : effectiveStop
+					matchedType := targetFirst ? OrderType.target : OrderType.stop
+				else if stopTouched
+					referencePrice := effectiveStop
+					matchedType := OrderType.stop
+				else
+					referencePrice := order.target
+					matchedType := OrderType.target
+				if not this.configuration_valid() or not account.configurationValid
+					emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidConfiguration)
+				else
+					unclampedPrice = this.execution_price(referencePrice, order.side)
+					price = this.slippageKind == SlippageKind.ticks ? math.max(unclampedPrice, this.tickSize) : unclampedPrice
+					quantity = math.abs(account.positionQuantity)
+					notional = quantity * price
+					fee = this.commission_for(quantity, notional)
+					if price > 0.0 and quantity > 0.0 and fee >= 0.0
+						execution := Fill.new(this.nextFillId, order.id, order.commandId, order.side, barIndex, referencePrice, price, quantity, notional, fee, matchedType, CommandKind.exit)
+						this.nextFillId := this.nextFillId + 1
+						this.fillsThisBar := this.fillsThisBar + 1
+						emit.append "broker.FillExecuted" FillExecuted.new(execution)
+					else
+						emit.append "broker.OrderRejected" OrderRejected.new(order.commandId, order.side, barIndex, Rejection.invalidAccountState)
+				Order noExit = na
+				this.attachedExit := noExit
+				this.reset_trail()
+				if not na(execution)
+					string noEntry = na
+					Side noEntrySide = na
+					this.activeEntryId := noEntry
+					this.activeEntrySide := noEntrySide
+					this.activeEntryBar := -1
+		execution
+
+	/**
+	 * Activates and ratchets the trailing stop over one path segment.
+	 *
+	 * It acts only while the exit is live and the bar has fewer than two
+	 * fills, and only on a segment that moves in the position's favor or on a
+	 * single point. The stop activates when such a segment ends at or past
+	 * `trailPrice`: at or above it for a long position, at or below it for a
+	 * short one. From then on it stays `trailOffset` behind the best price b,
+	 * so only moves in the position's favor advance it. In the formula, x is
+	 * `toPrice`.
+	 * @param fromPrice segment start price
+	 * @param toPrice segment end price
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `int`: `0`.
+	 * @formula
+	 * \begin{aligned}
+	 * b &= \begin{cases}
+	 * x & \text{on activation} \\
+	 * \max(b, x) & \text{long position, after activation} \\
+	 * \min(b, x) & \text{short position, after activation}
+	 * \end{cases} \\[1ex]
+	 * \mathit{trailStop} &= \begin{cases}
+	 * b - \mathit{trailOffset} & \text{long position} \\
+	 * b + \mathit{trailOffset} & \text{short position}
+	 * \end{cases}
+	 * \end{aligned}
+	 */
+	int update_trail(float fromPrice, float toPrice, Account account, int barIndex) =>
+		if not na(this.attachedExit) and not na(this.activeEntryId) and this.attachedExit.fromEntry == this.activeEntryId and account.positionQuantity != 0.0 and this.fillsThisBar < 2
+			activationAllowed = this.attachedExit.activateOnEntryBar or barIndex > this.activeEntryBar
+			trailPresent = not na(this.attachedExit.trailPrice) and not na(this.attachedExit.trailOffset)
+			if activationAllowed and trailPresent
+				isLong = account.positionQuantity > 0.0
+				isPoint = fromPrice == toPrice
+				favorable = isLong ? toPrice > fromPrice : toPrice < fromPrice
+				activationReached = isLong ? toPrice >= this.attachedExit.trailPrice : toPrice <= this.attachedExit.trailPrice
+				if (isPoint or favorable) and (this.trailActivated or activationReached)
+					this.trailActivated := true
+					this.trailBestPrice := na(this.trailBestPrice) ? toPrice : isLong ? math.max(this.trailBestPrice, toPrice) : math.min(this.trailBestPrice, toPrice)
+					this.trailStopPrice := isLong ? this.trailBestPrice - this.attachedExit.trailOffset : this.trailBestPrice + this.attachedExit.trailOffset
+		0
+
+	/**
+	 * Matches the attached exit on one path segment, then updates the trailing
+	 * stop if nothing filled.
+	 *
+	 * A trailing stop moved by a segment applies from the next segment.
+	 * @param fromPrice segment start price
+	 * @param toPrice segment end price
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the exit fill, or `na`.
+	 */
+	Fill match_path_exit_segment(float fromPrice, float toPrice, Account account, int barIndex) =>
+		execution = this.match_exit(fromPrice, math.max(fromPrice, toPrice), math.min(fromPrice, toPrice), account, barIndex)
+		if na(execution)
+			this.update_trail(fromPrice, toPrice, account, barIndex)
+		execution
+
+	/**
+	 * Matches the attached exit along the rest of the bar's path, segment by
+	 * segment.
+	 *
+	 * It starts where the pending command filled on this bar, or at the open,
+	 * so earlier prices on the bar cannot trigger the exit; trailing stops
+	 * activate and ratchet as the path advances. Called by `continue_bar` of
+	 * {@link trade.PathTrade}.
+	 * @param openPrice the bar's open
+	 * @param highPrice the bar's high
+	 * @param lowPrice the bar's low
+	 * @param closePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the exit fill, or `na`.
+	 */
+	Fill match_path_exit(float openPrice, float highPrice, float lowPrice, float closePrice, Account account, int barIndex) =>
+		highFirst = math.abs(highPrice - openPrice) < math.abs(openPrice - lowPrice)
+		firstExtreme = highFirst ? highPrice : lowPrice
+		secondExtreme = highFirst ? lowPrice : highPrice
+		hasPrimaryCursor = this.pathBarIndex == barIndex and this.pathPrimaryFilled
+		cursorSegment = hasPrimaryCursor ? this.pathCursorSegment : 0
+		cursorPrice = hasPrimaryCursor ? this.pathCursorPrice : openPrice
+		this.matchingPathExit := true
+		Fill execution = this.match_path_exit_segment(cursorPrice, cursorPrice, account, barIndex)
+		if na(execution) and cursorSegment == 0
+			execution := this.match_path_exit_segment(cursorPrice, firstExtreme, account, barIndex)
+		if na(execution) and cursorSegment == 1
+			execution := this.match_path_exit_segment(cursorPrice, firstExtreme, account, barIndex)
+		if na(execution) and cursorSegment <= 1
+			execution := this.match_path_exit_segment(firstExtreme, secondExtreme, account, barIndex)
+		if na(execution) and cursorSegment == 2
+			execution := this.match_path_exit_segment(cursorPrice, secondExtreme, account, barIndex)
+		if na(execution) and cursorSegment <= 2
+			execution := this.match_path_exit_segment(secondExtreme, closePrice, account, barIndex)
+		if na(execution) and cursorSegment == 3
+			execution := this.match_path_exit_segment(cursorPrice, closePrice, account, barIndex)
+		this.matchingPathExit := false
+		execution
+
+	/**
+	 * Matches the pending command at the bar's close when
+	 * `processOrdersOnClose` is set.
+	 *
+	 * Commands issued on this bar are eligible. Market orders fill at the
+	 * close, and a stop entry fills when the close is at or past its stop.
+	 * Called by `end_bar` and `process_close` of {@link trade.NextOpenTrade}
+	 * and {@link trade.OhlcTrade}.
+	 * @param referencePrice the bar's close
+	 * @param account account view from the portfolio
+	 * @param barIndex current bar index
+	 * @returns `broker.Fill`: the fill, or `na`.
+	 */
+	Fill on_close(float referencePrice, Account account, int barIndex) =>
+		deferredReversal = this.reversalPending and this.matchedBarIndex != barIndex
+		priceTriggered = deferredReversal or not na(this.pending) and (this.pending.orderType == OrderType.market or this.pending.orderType == OrderType.stop and (this.pending.side == Side.buy and referencePrice >= this.pending.stop or this.pending.side == Side.sell and referencePrice <= this.pending.stop))
+		this.execute(referencePrice, account, barIndex, true, priceTriggered, deferredReversal)
+
+	/**
+	 * Expires the pending command and the attached exit, and clears entry,
+	 * reversal and trailing state.
+	 *
+	 * Emits {@link broker.OrderExpired} for each expired order; it does not
+	 * close positions. Called by the coordinators' `end_bar` and `finish` on
+	 * the final bar.
+	 * @returns `broker.FinishResult`: the expired orders.
+	 */
+	FinishResult finish() =>
+		expired = this.pending
+		expiredExit = this.attachedExit
+		Order empty = na
+		this.pending := empty
+		this.attachedExit := empty
+		this.reset_trail()
+		string noEntry = na
+		Side noEntrySide = na
+		this.activeEntryId := noEntry
+		this.activeEntrySide := noEntrySide
+		this.activeEntryBar := -1
+		this.reversalPending := false
+		this.reversalReferencePrice := na
+		this.reversalAtClose := false
+		this.reversalOrderFeePaid := false
+		this.matchingPathExit := false
+		if not na(expired)
+			emit.append "broker.OrderExpired" OrderExpired.new(expired)
+		if not na(expiredExit)
+			emit.append "broker.OrderExpired" OrderExpired.new(expiredExit)
+		FinishResult.new(expired, expiredExit)
+
+/**
+ * Commission charged as a fraction of each fill's notional.
+ *
+ * `0.001` charges 0.1%. The notional is the filled quantity times the
+ * execution price, after slippage. A negative or `na` rate makes the broker
+ * reject every order with `invalidConfiguration` when it would fill.
+ * @param rate commission as a fraction of notional
+ * @returns `broker.Commission`: a `rate` commission holding `rate`.
+ * @example
+ * A 10-unit buy at the open of 110 on index 1, sold at the open of 120 on
+ * index 2. Each fill pays 0.1% of its notional: 1.1 on 1100, then 1.2 on
+ * 1200.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(commission = broker.commissionRate(0.001)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     strat.close("Long")
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "notional" filled.notional
+ * emit "fee" filled.fee
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @see broker.commissionPercent
+ * @see broker.Commission
+ * @category Commission and slippage
+ */
+export commissionRate(float rate = 0.0) =>
+	Commission.new(CommissionKind.rate, rate)
+
+/**
+ * Commission charged as a percent of each fill's notional.
+ *
+ * `0.1` charges 0.1%; the same as `commissionRate(percent / 100)`.
+ * @param percent commission as a percent of notional
+ * @returns `broker.Commission`: a `rate` commission holding `percent / 100`.
+ * @example
+ * `commissionPercent(0.1)` holds the rate 0.001, so a 10-unit buy at the
+ * open of 110 on index 1 pays 1.1, as with `commissionRate(0.001)`.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * setting = broker.commissionPercent(0.1)
+ * var strat = trade.nextOpen(
+ *     broker.new(commission = setting),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "rate" setting.value
+ * emit "fee" filled.fee
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * ```
+ * @see broker.commissionRate
+ * @category Commission and slippage
+ */
+export commissionPercent(float percent = 0.0) =>
+	commissionRate(percent / 100.0)
+
+/**
+ * Commission charged as fixed cash per unit of filled quantity.
+ *
+ * The fee does not depend on the price. A negative or `na` amount makes the
+ * broker reject every order with `invalidConfiguration` when it would fill.
+ * @param cash cash per unit
+ * @returns `broker.Commission`: a `cashPerContract` commission holding
+ * `cash`.
+ * @example
+ * 2.5 per unit: the 10-unit buy at the open of 110 on index 1 and its sale
+ * at the open of 120 on index 2 each pay 25, so cash goes from 10000 to 8875
+ * and then to 10050.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(commission = broker.commissionCashPerContract(2.5)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     strat.close("Long")
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "fee" filled.fee
+ * emit "cash" strat.cash()
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @see broker.Commission
+ * @category Commission and slippage
+ */
+export commissionCashPerContract(float cash = 0.0) =>
+	Commission.new(CommissionKind.cashPerContract, cash)
+
+/**
+ * Commission charged as fixed cash per order.
+ *
+ * The closing and opening fills of a scheduled reversal belong to one order
+ * and pay it once. A negative or `na` amount makes the broker reject every
+ * order with `invalidConfiguration` when it would fill.
+ * @param cash cash per order
+ * @returns `broker.Commission`: a `cashPerOrder` commission holding `cash`.
+ * @example
+ * 7 per order. The 10-unit buy on index 1 pays 7. The short entry submitted
+ * on index 1 reverses the position on index 2 with two fills of one order:
+ * the closing fill pays 7 and the opening fill shown pays 0, so total fees
+ * reach 14.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(commission = broker.commissionCashPerOrder(7.0)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     strat.entry("Short", trade.Direction.short, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "fee" filled.fee
+ * emit "totalFees" strat.snapshot().totalFees
+ * emit "position" strat.position_quantity()
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @see broker.Commission
+ * @category Commission and slippage
+ */
+export commissionCashPerOrder(float cash = 0.0) =>
+	Commission.new(CommissionKind.cashPerOrder, cash)
+
+/**
+ * Adverse slippage as a fraction of the matched price.
+ *
+ * `0.001` fills buys 0.1% above and sells 0.1% below the matched price. The
+ * rate must be at least `0` and below `1`; otherwise the broker rejects every
+ * order with `invalidConfiguration` when it would fill.
+ * @param rate slippage as a fraction of price
+ * @returns `broker.Slippage`: a `rate` slippage holding `rate`.
+ * @example
+ * A 10-unit buy at the open of 110 on index 1 fills 1% higher, at 111.1; the
+ * sale at the open of 120 on index 2 fills 1% lower, at 118.8.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(slippage = broker.slippageRate(0.01)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     strat.close("Long")
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "price" filled.price
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @see broker.slippagePercent
+ * @see broker.slippageTicks
+ * @category Commission and slippage
+ */
+export slippageRate(float rate = 0.0) =>
+	Slippage.new(SlippageKind.rate, rate, 0.0)
+
+/**
+ * Adverse slippage as a percent of the matched price.
+ *
+ * `0.1` moves each fill 0.1% against the order; the same as
+ * `slippageRate(percent / 100)`.
+ * @param percent slippage as a percent of price
+ * @returns `broker.Slippage`: a `rate` slippage holding `percent / 100`.
+ * @example
+ * `slippagePercent(1.0)` holds the rate 0.01, so a buy at the open of 110 on
+ * index 1 fills at 111.1, as with `slippageRate(0.01)`.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * setting = broker.slippagePercent(1.0)
+ * var strat = trade.nextOpen(
+ *     broker.new(slippage = setting),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "rate" setting.value
+ * emit "price" filled.price
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * ```
+ * @see broker.slippageRate
+ * @category Commission and slippage
+ */
+export slippagePercent(float percent = 0.0) =>
+	slippageRate(percent / 100.0)
+
+/**
+ * Adverse slippage as a number of price ticks.
+ *
+ * Buys fill `ticks * tickSize` above the matched price and sells the same
+ * distance below. Neither may be negative, and `tickSize` must be positive
+ * whenever `ticks` is not zero; otherwise the broker rejects every order
+ * with `invalidConfiguration` when it would fill. An attached exit fills at
+ * no less than one tick, even when the slipped price would be lower.
+ * @param ticks number of ticks per fill
+ * @param tickSize price size of one tick
+ * @returns `broker.Slippage`: a `ticks` slippage holding `ticks` and
+ * `tickSize`.
+ * @example
+ * Two ticks of 0.25: the 10-unit buy at the open of 110 on index 1 fills 0.5
+ * higher, at 110.5, and the sale at the open of 120 on index 2 fills 0.5
+ * lower, at 119.5.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(slippage = broker.slippageTicks(2.0, 0.25)),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * if bar_index == 1
+ *     strat.close("Long")
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "price" filled.price
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * 2,120,118
+ * ```
+ * @see broker.slippageRate
+ * @category Commission and slippage
+ */
+export slippageTicks(float ticks = 0.0, float tickSize = 0.0) =>
+	Slippage.new(SlippageKind.ticks, ticks, tickSize)
+
+/**
+ * Creates a broker emulator with the given commission, slippage and
+ * close-processing settings.
+ *
+ * With the defaults it charges no commission or slippage. With
+ * `processOrdersOnClose = true`, the next-open and OHLC coordinators also fill
+ * pending commands at bar closes, including the close of the bar a command was
+ * issued on. Pass the result to a trade coordinator such as
+ * {@link trade.nextOpen}. {@link broker.BrokerEmulator} lists the execution
+ * rules.
+ * @param commission commission setting from a helper such as
+ * {@link broker.commissionRate}
+ * @param slippage adverse slippage setting from a helper such as
+ * {@link broker.slippageTicks}
+ * @param processOrdersOnClose whether pending commands may also fill at bar
+ * closes
+ * @returns `broker.BrokerEmulator`: a new broker with no pending orders.
+ * @example
+ * A 10-unit buy submitted on index 0 fills at the open of 110 on index 1.
+ * Slippage of 1% raises the price to 111.1, the 0.1% commission on the 1111
+ * notional is 1.111, and cash falls from 10000 to 8887.889.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(
+ *         commission = broker.commissionRate(0.001),
+ *         slippage = broker.slippageRate(0.01)
+ *     ),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "price" filled.price
+ * emit "fee" filled.fee
+ * emit "cash" strat.cash()
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * ```
+ * @example
+ * With `processOrdersOnClose = true`, a 10-unit buy fills at the close of 104
+ * on index 0, the bar it was submitted on, so cash falls to 8960 there.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.new(processOrdersOnClose = true),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "close" close
+ * emit "position" strat.position_quantity()
+ * emit "cash" strat.cash()
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,104
+ * 1,110,112
+ * ```
+ * @see broker.basic
+ * @category Creating brokers
+ */
+export new(
+	Commission commission = Commission.new(CommissionKind.rate, 0.0),
+	Slippage slippage = Slippage.new(SlippageKind.rate, 0.0, 0.0),
+	bool processOrdersOnClose = false
+) =>
+	BrokerEmulator.new(commission.kind, commission.value, slippage.kind, slippage.value, slippage.tickSize, processOrdersOnClose)
+
+// Compatibility wrapper for the original all-in, next-open reference policy.
+/**
+ * Creates a broker emulator from an adverse slippage rate and a commission
+ * rate.
+ *
+ * The same as {@link broker.new} with
+ * `commission = broker.commissionRate(takerFeeRate)`,
+ * `slippage = broker.slippageRate(adverseSlippageRate)` and
+ * `processOrdersOnClose = false`. Note the argument order: slippage first,
+ * then the fee.
+ * @param adverseSlippageRate slippage as a fraction of price, as in
+ * {@link broker.slippageRate}
+ * @param takerFeeRate commission as a fraction of notional, as in
+ * {@link broker.commissionRate}
+ * @returns `broker.BrokerEmulator`: a new broker without close processing.
+ * @example
+ * `broker.basic(0.01, 0.001)` is 1% slippage and a 0.1% fee, the broker of
+ * the first {@link broker.new} example: the buy at the open of 110 fills at
+ * 111.1 and pays 1.111.
+ * ```tea
+ * import broker
+ * import portfolio
+ * import trade
+ *
+ * var strat = trade.nextOpen(
+ *     broker.basic(0.01, 0.001),
+ *     portfolio.new(initialCash = 10000.0)
+ * )
+ * filled = strat.begin_bar(open, bar_index)
+ * if bar_index == 0
+ *     strat.entry("Long", trade.Direction.long, qty = 10.0)
+ * strat.end_bar(close, false)
+ * emit "open" open
+ * emit "price" filled.price
+ * emit "fee" filled.fee
+ * ```
+ * ```csv
+ * time,open,close
+ * 0,100,100
+ * 1,110,112
+ * ```
+ * @see broker.new
+ * @category Creating brokers
+ */
+export basic(float adverseSlippageRate = 0.0, float takerFeeRate = 0.0) =>
+	new(commissionRate(takerFeeRate), slippageRate(adverseSlippageRate), false)

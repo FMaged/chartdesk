@@ -1,0 +1,693 @@
+//@version=1
+// CPU Float64 geometry. Exact orientation and finite segment rejection ported
+// from robust-orientation 1.2.1 and robust-segment-intersect 1.0.1.
+// Expansion arithmetic: two-product 1.0.2 and robust-sum/subtract 1.0.0.
+// Quadratic construction follows kld-intersections 0.7.0; stable quadratic
+// roots, degenerate points and coincident intervals are handled explicitly.
+// Attribution and supported arithmetic domain: docs/geometry.md and LICENSES.
+
+/**
+ * Orientation and contact tests for line segments, quadratic curves and rectangles.
+ *
+ * Each point is a pair of `x` and `y` numbers on a plane with `y` pointing up.
+ * The library gives coordinates no time, price or pixel meaning, so choose the
+ * mapping yourself, for example `bar_index` as `x` and a price as `y`. Every
+ * function rejects a coordinate that {@link geometry.coordinateSupported}
+ * rejects, including `na`: {@link geometry.orient2d} then returns `na`,
+ * {@link geometry.segmentContact} returns `false`, and the functions that
+ * return arrays return an empty one.
+ *
+ * Only the sign of {@link geometry.orient2d} and the yes-or-no answers built
+ * from signs and comparisons alone are exact: the result of
+ * {@link geometry.segmentContact}, whether {@link geometry.segmentContacts}
+ * finds a contact, and whether {@link geometry.rectangleContacts} finds a point
+ * for a segment. Exact means exact for the binary numbers a script stores, not
+ * for the decimals it writes: on the line from `(0, 100)` to `(100, 110)`,
+ * the point `(5, 100.5)` lies on the line, but `(3, 100.3)` and `(4, 100.4)`
+ * do not, because `100.3` and `100.4` are stored as nearby binary values.
+ * Everything else is ordinary floating-point arithmetic: the positions in a
+ * {@link geometry.Contact}, the points that
+ * {@link geometry.rectangleContacts} returns, and every result for quadratic
+ * curves. The size of {@link geometry.orient2d} is within about one part in
+ * a million of the exact value, so the crossing of two segments, even nearly
+ * parallel ones, is placed within about two millionths of a segment's length.
+ *
+ * A script that calls a geometry function cannot be compiled for the GPU; it
+ * runs on the CPU. See [geometry](/geometry) for the algorithms and numerical
+ * limits.
+ */
+library("geometry")
+
+/**
+ * One place where an observation segment meets a segment or curve.
+ *
+ * {@link geometry.segmentContacts} and {@link geometry.quadraticContacts}
+ * return these. The segment or curve passed first is the primitive, and the
+ * segment from `p` to `q` is the observation. Positions on a shape run from `0`
+ * at its start to `1` at its end; on a quadratic curve the position is the
+ * curve parameter, which is not proportional to length.
+ *
+ * @category Types
+ */
+export type Contact
+	/**
+	 * Position on the primitive, from `0` at its start to `1` at its end.
+	 *
+	 * `na` at either end of an overlap, and for every contact of a quadratic
+	 * curve that lies along the observation's line.
+	 */
+	float boundaryParameter
+	/**
+	 * Position on the observation, from `0` at `p` to `1` at `q`.
+	 *
+	 * `0` when the observation is a single point.
+	 */
+	float observationParameter
+	/**
+	 * Whether the observation meets the primitive at an angle rather than along or tangent to it.
+	 *
+	 * `true` even at an endpoint; `false` for a tangent touch, a point
+	 * observation and shapes on one line. It does not tell whether a path passes
+	 * to the other side.
+	 */
+	bool transverse
+	/** Whether the contact is one end of a stretch where the two shapes overlap. */
+	bool overlap
+
+/**
+ * A point on the plane, as returned by {@link geometry.rectangleContacts}.
+ *
+ * @category Types
+ */
+export type Point
+	/** Horizontal coordinate. */
+	float x
+	/** Vertical coordinate. */
+	float y
+
+// The bound excludes product overflow/underflow in the Float64 expansion
+// kernel. Callers reject unsupported coordinates before observing geometry.
+/**
+ * Tells whether a number can be used as a coordinate by this library.
+ *
+ * Accepts `0` and finite numbers whose magnitude is from `1e-70` through
+ * `1e70`, and rejects `na` and everything else; the range keeps the exact
+ * arithmetic free of overflow and underflow. Check inputs with it to skip
+ * evaluation when data is missing, such as `close[1]` on the first bar.
+ *
+ * @param value The number to check.
+ * @returns `bool`: `true` when `value` is a supported coordinate, otherwise
+ * `false`.
+ * @example
+ * The missing close at index 1, `1e-71` at index 3 (not `0` but too small)
+ * and `1e71` at index 4 (too large) are rejected.
+ * ```tea
+ * import geometry
+ *
+ * emit "close" close
+ * emit "supported" geometry.coordinateSupported(close)
+ * ```
+ * ```csv
+ * time,close
+ * 0,101.5
+ * 1,
+ * 2,0
+ * 3,1e-71
+ * 4,1e71
+ * 5,-2.5
+ * ```
+ * @category Validation
+ */
+export coordinateSupported(float value) =>
+	not na(value) and math.abs(value) <= 1e70 and (value == 0.0 or math.abs(value) >= 1e-70)
+
+twoProduct(float a, float b) =>
+	x = a * b
+	c = 134217729.0 * a
+	abig = c - a
+	ahi = c - abig
+	alo = a - ahi
+	d = 134217729.0 * b
+	bbig = d - b
+	bhi = d - bbig
+	blo = b - bhi
+	err1 = x - ahi * bhi
+	err2 = err1 - alo * bhi
+	err3 = err2 - ahi * blo
+	y = alo * blo - err3
+	array.from(y, x)
+
+// The same increasing-magnitude merge serves sum and difference. This is
+// linear-expansion-sum with zero elimination, preserving operation order.
+expansionSum(array<float> e, array<float> f, float sign = 1.0) =>
+	g = array.new<float>()
+	ne = e.size()
+	nf = f.size()
+	ep = 0
+	fp = 0
+	ei = e.get(0)
+	fi = f.get(0) * sign
+	float b = 0.0
+	if math.abs(ei) < math.abs(fi)
+		b := ei
+		ep := ep + 1
+	else
+		b := fi
+		fp := fp + 1
+	if ep < ne
+		ei := e.get(ep)
+	if fp < nf
+		fi := f.get(fp) * sign
+	float a = 0.0
+	if fp >= nf or (ep < ne and math.abs(ei) < math.abs(fi))
+		a := ei
+		ep := ep + 1
+	else
+		a := fi
+		fp := fp + 1
+	x = a + b
+	bv = x - a
+	q0 = b - bv
+	q1 = x
+	while ep < ne or fp < nf
+		if ep < ne
+			ei := e.get(ep)
+		if fp < nf
+			fi := f.get(fp) * sign
+		if fp >= nf or (ep < ne and math.abs(ei) < math.abs(fi))
+			a := ei
+			ep := ep + 1
+		else
+			a := fi
+			fp := fp + 1
+		b := q0
+		x := a + b
+		bv := x - a
+		y = b - bv
+		if y != 0.0
+			g.push(y)
+		total = q1 + x
+		bv2 = total - q1
+		av = total - bv2
+		br = x - bv2
+		ar = q1 - av
+		q0 := ar + br
+		q1 := total
+	if q0 != 0.0
+		g.push(q0)
+	if q1 != 0.0 or g.size() == 0
+		g.push(q1)
+	g
+
+orientationExact(float ax, float ay, float bx, float by, float cx, float cy) =>
+	p = expansionSum(expansionSum(twoProduct(by, cx), twoProduct(-cy, bx)), expansionSum(twoProduct(ay, bx), twoProduct(-by, ax)))
+	n = expansionSum(twoProduct(ay, cx), twoProduct(-cy, ax))
+	d = expansionSum(p, n, -1.0)
+	// The components are nonoverlapping and increase in magnitude, so their
+	// sum from the smallest is close to the exact value. Its sign is the top
+	// component's, which rounding could lose, so that one stands in then.
+	top = d.get(d.size() - 1)
+	total = 0.0
+	for component in d
+		total += component
+	total * top > 0.0 ? total : top
+
+// Signed determinant, clockwise positive like robust-orientation. The sign is
+// exact and the size within 2^-20 of the exact value. Unsupported input
+// returns na, never an invented orientation.
+/**
+ * Tells whether three points turn clockwise, turn counterclockwise or lie on one line.
+ *
+ * The result is positive when `a`, `b`, `c` turn clockwise, so `c` lies to the
+ * right of the line from `a` through `b`; negative when they turn
+ * counterclockwise; and `0` when the points lie on one line. This is the
+ * opposite sign of Shewchuk's `orient2d`, where counterclockwise is positive.
+ *
+ * The sign is exact for the binary values the coordinates are stored as. The
+ * magnitude is twice the area of the triangle `a`, `b`, `c`, within about one
+ * part in a million of the exact value.
+ *
+ * @param ax `x` of the first point, `a`.
+ * @param ay `y` of `a`.
+ * @param bx `x` of the second point, `b`.
+ * @param by `y` of `b`.
+ * @param cx `x` of the point to classify, `c`.
+ * @param cy `y` of `c`.
+ * @returns `float`: positive when the points turn clockwise, negative when
+ * they turn counterclockwise and `0` when they lie on one line; `na` when a
+ * coordinate is unsupported.
+ * @formula
+ * \begin{aligned}
+ * D &= (\mathit{ay} - \mathit{cy})(\mathit{bx} - \mathit{cx})
+ *   - (\mathit{ax} - \mathit{cx})(\mathit{by} - \mathit{cy}) \\
+ * \operatorname{sign}(\mathrm{orient2d}) &= \operatorname{sign}(D)
+ * \end{aligned}
+ * @example
+ * `(0, 1)` lies to the left of the line from `(0, 0)` through `(1, 0)`, so
+ * those points turn counterclockwise and the result is negative. `(1, 0)` lies
+ * to the right of the line from `(0, 0)` up through `(0, 1)`, so the result
+ * is positive. Points on one line give `0`.
+ * ```tea
+ * import geometry
+ *
+ * emit "counterclockwise" geometry.orient2d(0.0, 0.0, 1.0, 0.0, 0.0, 1.0)
+ * emit "clockwise" geometry.orient2d(0.0, 0.0, 0.0, 1.0, 1.0, 0.0)
+ * emit "collinear" geometry.orient2d(0.0, 0.0, 1.0, 1.0, 2.0, 2.0)
+ * ```
+ * @see geometry.segmentContact
+ * @category Orientation
+ */
+export orient2d(float ax, float ay, float bx, float by, float cx, float cy) =>
+	float result = na
+	if coordinateSupported(ax) and coordinateSupported(ay) and coordinateSupported(bx) and coordinateSupported(by) and coordinateSupported(cx) and coordinateSupported(cy)
+		l = (ay - cy) * (bx - cx)
+		r = (ax - cx) * (by - cy)
+		det = l - r
+		s = math.abs(l + r)
+		// Shewchuk's error bound for the sign, widened by 2^20 so that the
+		// exact branch also runs where det could be off by more than 2^-20.
+		tol = 3.3306690738754716e-16 * 1048576.0 * s
+		result := det
+		if ((l > 0.0 and r > 0.0) or (l < 0.0 and r < 0.0)) and det < tol and det > -tol
+			result := orientationExact(ax, ay, bx, by, cx, cy)
+	result
+
+sameSide(float a, float b) =>
+	(a > 0.0 and b > 0.0) or (a < 0.0 and b < 0.0)
+
+/**
+ * Tests whether two line segments share at least one point.
+ *
+ * Both segments include their endpoints, so touching at an end counts, as does
+ * overlapping along one line; a segment whose ends are equal is a single point.
+ * The answer is exact for the stored binary values, because it uses only the
+ * signs of {@link geometry.orient2d} and comparisons. In the formula,
+ * `orient2d(a, p, q)` stands for `geometry.orient2d(ax, ay, px, py, qx, qy)`.
+ *
+ * @param ax `x` of the first segment's start, `a`.
+ * @param ay `y` of `a`.
+ * @param bx `x` of the first segment's end, `b`.
+ * @param by `y` of `b`.
+ * @param px `x` of the second segment's start, `p`.
+ * @param py `y` of `p`.
+ * @param qx `x` of the second segment's end, `q`.
+ * @param qy `y` of `q`.
+ * @returns `bool`: `true` when the segments touch; `false` when they do not or
+ * a coordinate is unsupported.
+ * @formula
+ * \begin{aligned}
+ * \mathrm{touch} \iff{} & \operatorname{sign} \mathrm{orient2d}(a, p, q) \cdot
+ *   \operatorname{sign} \mathrm{orient2d}(b, p, q) \le 0 \\
+ * \land{} & \operatorname{sign} \mathrm{orient2d}(p, a, b) \cdot
+ *   \operatorname{sign} \mathrm{orient2d}(q, a, b) \le 0 \\
+ * \land{} & \text{if all four signs are } 0\text{: both the } x
+ *   \text{ ranges} \\
+ * & \text{and the } y \text{ ranges of the segments overlap}
+ * \end{aligned}
+ * @example
+ * With `bar_index` as `x`, the line from `(0, 100)` to `(100, 110)` rises by
+ * `0.1` per bar. `crossed` tests the move from the previous close; it is
+ * `false` at index 0, where `close[1]` is `na`, and at index 2, where both
+ * closes are above the line. `onLine` tests the close alone, as a segment
+ * whose ends are equal: the line passes through `100.3` at index 3 and `100.4`
+ * at index 4, but those decimals are stored as nearby binary values that miss
+ * it, while `100.5` at index 5 is stored exactly.
+ * ```tea
+ * import geometry
+ *
+ * emit "close" close
+ * emit "crossed" geometry.segmentContact(0.0, 100.0, 100.0, 110.0, bar_index - 1, close[1], bar_index, close)
+ * emit "onLine" geometry.segmentContact(0.0, 100.0, 100.0, 110.0, bar_index, close, bar_index, close)
+ * ```
+ * ```csv
+ * time,close
+ * 0,99
+ * 1,101
+ * 2,102
+ * 3,100.3
+ * 4,100.4
+ * 5,100.5
+ * ```
+ * @see geometry.segmentContacts
+ * @see geometry.orient2d
+ * @category Intersections
+ */
+export segmentContact(float ax, float ay, float bx, float by, float px, float py, float qx, float qy) =>
+	x0 = orient2d(ax, ay, px, py, qx, qy)
+	y0 = orient2d(bx, by, px, py, qx, qy)
+	x1 = orient2d(px, py, ax, ay, bx, by)
+	y1 = orient2d(qx, qy, ax, ay, bx, by)
+	valid = not na(x0) and not na(y0) and not na(x1) and not na(y1)
+	hit = valid and not sameSide(x0, y0) and not sameSide(x1, y1)
+	if hit and x0 == 0.0 and y0 == 0.0 and x1 == 0.0 and y1 == 0.0
+		hit := math.max(ax, bx) >= math.min(px, qx) and math.max(px, qx) >= math.min(ax, bx) and math.max(ay, by) >= math.min(py, qy) and math.max(py, qy) >= math.min(ay, by)
+	hit
+
+parameter(float x, float y, float ax, float ay, float bx, float by) =>
+	math.abs(bx - ax) >= math.abs(by - ay) ? (bx == ax ? 0.0 : (x - ax) / (bx - ax)) : (y - ay) / (by - ay)
+
+clampUnit(float value) => math.max(0.0, math.min(1.0, value))
+
+/**
+ * Finds where an observation segment meets a line segment, with the position on each.
+ *
+ * The segment from `a` to `b` is the primitive and the segment from `p` to `q`
+ * is the observation. A crossing or a single shared point gives one
+ * {@link geometry.Contact}. Segments that overlap along one line give two,
+ * marking the ends of the shared stretch, with `overlap` set to `true` and
+ * `boundaryParameter` set to `na`. Segments on one line that share only an
+ * endpoint give one contact with real positions and `overlap` `false`:
+ * `(0, 0)` to `(1, 0)` against `(1, 0)` to `(2, 0)` gives a
+ * `boundaryParameter` of `1` and an `observationParameter` of `0`. Each call
+ * returns a new array, and the order of its contacts is not defined.
+ *
+ * Whether the segments touch is decided exactly, as in
+ * {@link geometry.segmentContact}. The positions are then ordinary
+ * floating-point results. For segments that cross, not on one line, they
+ * follow the formula, where `orient2d(a, p, q)` stands for
+ * `geometry.orient2d(ax, ay, px, py, qx, qy)`. Because the magnitudes of
+ * {@link geometry.orient2d} are within about one part in a million of the
+ * exact values, a crossing is placed within about two millionths of a
+ * segment's length of the true point, even for nearly parallel segments.
+ *
+ * @param ax `x` of the primitive's start, `a`.
+ * @param ay `y` of `a`.
+ * @param bx `x` of the primitive's end, `b`.
+ * @param by `y` of `b`.
+ * @param px `x` of the observation's start, `p`.
+ * @param py `y` of `p`.
+ * @param qx `x` of the observation's end, `q`.
+ * @param qy `y` of `q`.
+ * @returns `array<geometry.Contact>`: up to two contacts; empty when the
+ * segments do not touch or a coordinate is unsupported.
+ * @formula
+ * \begin{aligned}
+ * \mathit{boundaryParameter} &= \min\left(1, \max\left(0,
+ *   \frac{\mathrm{orient2d}(a, p, q)}
+ *   {\mathrm{orient2d}(a, p, q) - \mathrm{orient2d}(b, p, q)}\right)\right) \\
+ * \mathit{observationParameter} &= \min\left(1, \max\left(0,
+ *   \frac{\mathrm{orient2d}(p, a, b)}
+ *   {\mathrm{orient2d}(p, a, b) - \mathrm{orient2d}(q, a, b)}\right)\right)
+ * \end{aligned}
+ * @example
+ * A level at `100` runs from bar 0 to bar 10, and the observation is the move
+ * from the previous close. At index 1 the move crosses the level, at
+ * `x = 2/3`; at index 3 it ends on the level and at index 5 it starts on it.
+ * At index 4 it lies along the level, so its two contacts mark the ends of
+ * the overlap. Index 0, where `close[1]` is `na`, and index 2, above the
+ * level, give `[]`.
+ * ```tea
+ * import geometry
+ *
+ * emit "close" close
+ * emit "contacts" geometry.segmentContacts(0.0, 100.0, 10.0, 100.0, bar_index - 1, close[1], bar_index, close)
+ * ```
+ * ```csv
+ * time,close
+ * 0,98
+ * 1,101
+ * 2,103
+ * 3,100
+ * 4,100
+ * 5,99
+ * ```
+ * @see geometry.Contact
+ * @see geometry.segmentContact
+ * @category Intersections
+ */
+export segmentContacts(float ax, float ay, float bx, float by, float px, float py, float qx, float qy) =>
+	contacts = array.new<Contact>()
+	if segmentContact(ax, ay, bx, by, px, py, qx, qy)
+		s0 = orient2d(ax, ay, px, py, qx, qy)
+		s1 = orient2d(bx, by, px, py, qx, qy)
+		p0 = orient2d(px, py, ax, ay, bx, by)
+		p1 = orient2d(qx, qy, ax, ay, bx, by)
+		if px == qx and py == qy
+			contacts.push(Contact.new(clampUnit(parameter(px, py, ax, ay, bx, by)), 0.0, false, false))
+		else if s0 == 0.0 and s1 == 0.0
+			t0 = parameter(ax, ay, px, py, qx, qy)
+			t1 = parameter(bx, by, px, py, qx, qy)
+			lo = clampUnit(math.min(t0, t1))
+			hi = clampUnit(math.max(t0, t1))
+			contacts.push(Contact.new(hi > lo ? na : clampUnit(parameter(px + (qx - px) * lo, py + (qy - py) * lo, ax, ay, bx, by)), lo, false, hi > lo))
+			if hi > lo
+				contacts.push(Contact.new(na, hi, false, true))
+		else
+			// Robust signs decide contact; division only locates a known hit.
+			u = s0 == 0.0 ? 0.0 : s1 == 0.0 ? 1.0 : clampUnit(s0 / (s0 - s1))
+			v = p0 == 0.0 ? 0.0 : p1 == 0.0 ? 1.0 : clampUnit(p0 / (p0 - p1))
+			contacts.push(Contact.new(u, v, true, false))
+	contacts
+
+// Relative parameter tolerance is 32 Float64 epsilons; it is not a price or
+// pixel hit tolerance. The discriminant is normalized before square root.
+unitParameter(float value) => value >= -7.105427357601002e-15 and value <= 1.0000000000000071
+
+roots(float a, float b, float c) =>
+	result = array.new<float>()
+	magnitude = math.max(math.abs(a), math.max(math.abs(b), math.abs(c)))
+	if magnitude > 0.0
+		// Scaling by a power of two is exact, so the expansion below decides the
+		// discriminant's sign for these very coefficients: an exact tangency
+		// stays a double root.
+		scale = math.pow(2.0, math.floor(math.log(magnitude) / math.log(2.0)))
+		aa = a / scale
+		bb = b / scale
+		cc = c / scale
+		if aa == 0.0
+			if bb != 0.0
+				result.push(-cc / bb)
+		else
+			dd = expansionSum(twoProduct(bb, bb), twoProduct(4.0 * aa, cc), -1.0)
+			disc = dd.get(dd.size() - 1)
+			if disc >= 0.0
+				if disc == 0.0
+					result.push(-bb / (2.0 * aa))
+				else
+					q = -0.5 * (bb + (bb < 0.0 ? -1.0 : 1.0) * math.sqrt(disc))
+					result.push(q / aa)
+					result.push(cc / q)
+	result
+
+bezier(float a, float b, float c, float u) =>
+	if u == 0.0
+		return a
+	if u == 1.0
+		return c
+	ab = a + (b - a) * u
+	bc = b + (c - b) * u
+	ab + (bc - ab) * u
+
+/**
+ * Finds where an observation segment meets a quadratic Bézier curve, with the position on each.
+ *
+ * The curve starts at `a`, bends toward the control point `b` and ends at `c`;
+ * the observation runs from `p` to `q`. Each crossing or tangent touch gives
+ * one {@link geometry.Contact}, and its `transverse` field tells the two apart.
+ * When the whole curve lies along the observation's line, the contacts instead
+ * mark the ends of the shared stretch, or its single point, with
+ * `boundaryParameter` set to `na`: a curve can double back along the line, so
+ * a point there has no unique position on the curve.
+ *
+ * Any other contact approximately solves the formula, where each letter
+ * stands for its point, `u` is the contact's `boundaryParameter` and `v` its
+ * `observationParameter`. Contacts come from floating-point root finding with
+ * a rounding allowance of 32 machine epsilons, not any price or pixel
+ * distance. Rounding can drop a contact exactly at the observation's start,
+ * even with small integer coordinates. Elsewhere, a tangent touch gives one
+ * contact when the coordinates are small integers or binary fractions such as
+ * `0.25`; with decimals such as prices, a touch that is tangent in decimal
+ * arithmetic can give two close crossings or none instead. Each call returns
+ * a new array, and the order of its contacts is not defined.
+ *
+ * @param ax `x` of the curve's start, `a`.
+ * @param ay `y` of `a`.
+ * @param bx `x` of the control point, `b`.
+ * @param by `y` of `b`.
+ * @param cx `x` of the curve's end, `c`.
+ * @param cy `y` of `c`.
+ * @param px `x` of the observation's start, `p`.
+ * @param py `y` of `p`.
+ * @param qx `x` of the observation's end, `q`.
+ * @param qy `y` of `q`.
+ * @returns `array<geometry.Contact>`: up to two contacts; empty when the
+ * shapes do not touch or a coordinate is unsupported.
+ * @formula
+ * \begin{aligned}
+ * B(u) &= (1 - u)^2\,a + 2u(1 - u)\,b + u^2\,c, \qquad 0 \le u \le 1 \\
+ * B(u) &= p + v\,(q - p), \qquad 0 \le v \le 1
+ * \end{aligned}
+ * @example
+ * The curve rises from `(0, 100)` to a peak of `102` at `x = 2` and falls back
+ * to `(4, 100)`. The observation is the level of the close from `x = 0` to
+ * `x = 4`. At `101` it crosses the curve twice, at `102` it touches the peak,
+ * so `transverse` is `false`, and at `103` it misses.
+ * ```tea
+ * import geometry
+ *
+ * emit "close" close
+ * emit "contacts" geometry.quadraticContacts(0.0, 100.0, 2.0, 104.0, 4.0, 100.0, 0.0, close, 4.0, close)
+ * ```
+ * ```csv
+ * time,close
+ * 0,101
+ * 1,102
+ * 2,103
+ * ```
+ * @see geometry.Contact
+ * @see geometry.segmentContacts
+ * @category Intersections
+ */
+export quadraticContacts(float ax, float ay, float bx, float by, float cx, float cy, float px, float py, float qx, float qy) =>
+	contacts = array.new<Contact>()
+	valid = coordinateSupported(ax) and coordinateSupported(ay) and coordinateSupported(bx) and coordinateSupported(by) and coordinateSupported(cx) and coordinateSupported(cy) and coordinateSupported(px) and coordinateSupported(py) and coordinateSupported(qx) and coordinateSupported(qy)
+	if valid
+		dx = qx - px
+		dy = qy - py
+		c2x = ax - 2.0 * bx + cx
+		c2y = ay - 2.0 * by + cy
+		c1x = 2.0 * (bx - ax)
+		c1y = 2.0 * (by - ay)
+		if dx == 0.0 and dy == 0.0
+			// A point observation: solve the varying coordinate and check the
+			// other with a relative rounding bound, not a visual tolerance.
+			useX = math.abs(c2x) + math.abs(c1x) >= math.abs(c2y) + math.abs(c1y)
+			rr = roots(useX ? c2x : c2y, useX ? c1x : c1y, useX ? ax - px : ay - py)
+			if c2x == 0.0 and c1x == 0.0 and c2y == 0.0 and c1y == 0.0 and ax == px and ay == py
+				contacts.push(Contact.new(0.0, 0.0, false, false))
+			for u0 in rr
+				if unitParameter(u0)
+					u = clampUnit(u0)
+					x = bezier(ax, bx, cx, u)
+					y = bezier(ay, by, cy, u)
+					// Clamping is valid only if the actual endpoint meets the observation.
+					if u != u0 and not segmentContact(x, y, x, y, px, py, qx, qy)
+						continue
+					scale = math.max(math.abs(ax) + math.abs(bx) + math.abs(cx), math.abs(ay) + math.abs(by) + math.abs(cy))
+					if math.abs(x - px) <= 7.105427357601002e-15 * scale and math.abs(y - py) <= 7.105427357601002e-15 * scale
+						contacts.push(Contact.new(u, 0.0, false, false))
+		else
+			a = dx * c2y - dy * c2x
+			b = dx * c1y - dy * c1x
+			c = dx * (ay - py) - dy * (ax - px)
+			if orient2d(ax, ay, px, py, qx, qy) == 0.0 and orient2d(bx, by, px, py, qx, qy) == 0.0 and orient2d(cx, cy, px, py, qx, qy) == 0.0
+				// A coincident quadratic may backtrack beyond both endpoints.
+				v0 = parameter(ax, ay, px, py, qx, qy)
+				v1 = parameter(bx, by, px, py, qx, qy)
+				v2 = parameter(cx, cy, px, py, qx, qy)
+				lo = math.min(v0, v2)
+				hi = math.max(v0, v2)
+				denom = v0 - 2.0 * v1 + v2
+				if denom != 0.0
+					u = (v0 - v1) / denom
+					if u > 0.0 and u < 1.0
+						v = bezier(v0, v1, v2, u)
+						lo := math.min(lo, v)
+						hi := math.max(hi, v)
+				if hi >= 0.0 and lo <= 1.0
+					lo := clampUnit(lo)
+					hi := clampUnit(hi)
+					contacts.push(Contact.new(na, lo, false, hi > lo))
+					if hi > lo
+						contacts.push(Contact.new(na, hi, false, true))
+			else
+				rr = roots(a, b, c)
+				for u0 in rr
+					if unitParameter(u0)
+						u = clampUnit(u0)
+						x = bezier(ax, bx, cx, u)
+						y = bezier(ay, by, cy, u)
+						if u != u0 and not segmentContact(x, y, x, y, px, py, qx, qy)
+							continue
+						v = parameter(x, y, px, py, qx, qy)
+						if unitParameter(v)
+							// The observation has finite endpoints too; tolerance cannot extend it.
+							if v != clampUnit(v) and not segmentContact(x, y, x, y, px, py, qx, qy)
+								continue
+							derivative = 2.0 * a * u + b
+							transverse = math.abs(derivative) > 7.105427357601002e-15 * (math.abs(2.0 * a * u) + math.abs(b))
+							contacts.push(Contact.new(u, clampUnit(v), transverse, false))
+	contacts
+
+// Closed axis-aligned rectangle, including its interior. Reuse the finite
+// segment/quadratic kernel on its four sides; containment covers a primitive
+// wholly inside. One geometric witness proves contact for this primitive;
+// rectangle intersections can contain infinitely many points, not price fills.
+/**
+ * Tests whether a segment or quadratic curve touches a closed rectangle, returning one shared point.
+ *
+ * The rectangle includes its interior, so a shape wholly inside it touches it.
+ * With `quadratic` set to `false` the shape is the segment from `a` to `c`;
+ * otherwise it is the quadratic curve from `a` toward the control point `b` to
+ * `c`. The result holds at most one point: where the shape meets an edge, or a
+ * contained endpoint when the shape lies wholly inside. That point proves
+ * contact; it is not necessarily the first contact along the shape. A
+ * rectangle of zero width or height is allowed.
+ *
+ * For a segment, whether a point is found is exact, as in
+ * {@link geometry.segmentContact}; the point's coordinates are floating-point
+ * results. For a curve, contacts come from {@link geometry.quadraticContacts}
+ * and share its rounding.
+ *
+ * @param ax `x` of the shape's start, `a`.
+ * @param ay `y` of `a`.
+ * @param bx `x` of the control point, `b`. Ignored when `quadratic` is
+ * `false`, but it must still be a supported coordinate.
+ * @param by `y` of `b`, with the same rule as `bx`.
+ * @param cx `x` of the shape's end, `c`.
+ * @param cy `y` of `c`.
+ * @param quadratic `true` for the quadratic curve with control point `b`,
+ * `false` for the segment from `a` to `c`.
+ * @param left `x` of the rectangle's left edge.
+ * @param bottom `y` of the rectangle's bottom edge.
+ * @param right `x` of the rectangle's right edge.
+ * @param top `y` of the rectangle's top edge.
+ * @returns `array<geometry.Point>`: one point where the shapes meet; empty
+ * when they do not, when `left` is greater than `right` or `bottom` greater
+ * than `top`, or when a coordinate is unsupported.
+ * @example
+ * The rectangle spans `x` and `y` from `0` to `2`. The segment `through`
+ * enters at `(0, 1)` and leaves at `(2, 1)`; the result is the point on the
+ * right edge, not the first contact along the segment. The segment `inside`
+ * lies wholly inside, so the result is its start, and `outside` passes above
+ * the rectangle. The curve `tangent` bends down from `(-1, 3)` to touch the
+ * top edge at `(1, 2)` and rises again to `(3, 3)`.
+ * ```tea
+ * import geometry
+ *
+ * emit "through" geometry.rectangleContacts(-1.0, 1.0, 0.0, 0.0, 3.0, 1.0, false, 0.0, 0.0, 2.0, 2.0)
+ * emit "inside" geometry.rectangleContacts(0.5, 0.5, 0.0, 0.0, 1.5, 1.5, false, 0.0, 0.0, 2.0, 2.0)
+ * emit "outside" geometry.rectangleContacts(-1.0, 3.0, 0.0, 0.0, 3.0, 3.0, false, 0.0, 0.0, 2.0, 2.0)
+ * emit "tangent" geometry.rectangleContacts(-1.0, 3.0, 1.0, 1.0, 3.0, 3.0, true, 0.0, 0.0, 2.0, 2.0)
+ * ```
+ * @see geometry.segmentContacts
+ * @see geometry.quadraticContacts
+ * @category Intersections
+ */
+export rectangleContacts(float ax, float ay, float bx, float by, float cx, float cy, bool quadratic, float left, float bottom, float right, float top) =>
+	points = array.new<Point>()
+	valid = coordinateSupported(ax) and coordinateSupported(ay) and coordinateSupported(bx) and coordinateSupported(by) and coordinateSupported(cx) and coordinateSupported(cy) and coordinateSupported(left) and coordinateSupported(bottom) and coordinateSupported(right) and coordinateSupported(top)
+	if valid and left <= right and bottom <= top
+		minX = quadratic ? math.min(ax, math.min(bx, cx)) : math.min(ax, cx)
+		maxX = quadratic ? math.max(ax, math.max(bx, cx)) : math.max(ax, cx)
+		minY = quadratic ? math.min(ay, math.min(by, cy)) : math.min(ay, cy)
+		maxY = quadratic ? math.max(ay, math.max(by, cy)) : math.max(ay, cy)
+		for side = 0 to 3
+			px = side == 0 or side == 3 ? left : right
+			py = side < 2 ? bottom : top
+			qx = side < 2 ? right : left
+			qy = side == 0 or side == 3 ? bottom : top
+			if maxX < math.min(px, qx) or minX > math.max(px, qx) or maxY < math.min(py, qy) or minY > math.max(py, qy)
+				continue
+			contacts = quadratic ? quadraticContacts(ax, ay, bx, by, cx, cy, px, py, qx, qy) : segmentContacts(ax, ay, cx, cy, px, py, qx, qy)
+			for contact in contacts
+				x = px + (qx - px) * contact.observationParameter
+				y = py + (qy - py) * contact.observationParameter
+				points.push(Point.new(x, y))
+				return points
+		if points.size() == 0
+			if ax >= left and ax <= right and ay >= bottom and ay <= top
+				points.push(Point.new(ax, ay))
+			else if cx >= left and cx <= right and cy >= bottom and cy <= top
+				points.push(Point.new(cx, cy))
+	points

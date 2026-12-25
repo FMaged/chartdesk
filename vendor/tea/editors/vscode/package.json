@@ -1,0 +1,57 @@
+{
+  "name": "tea-language-support",
+  "displayName": "Tea Language Support",
+  "description": "Syntax highlighting for the Tea quantitative programming language.",
+  "version": "0.3.0",
+  "private": true,
+  "publisher": "longsurf",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "keywords": [
+    "tea",
+    "teascript",
+    "quantitative finance",
+    "syntax highlighting"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tea",
+        "aliases": [
+          "Tea",
+          "tea"
+        ],
+        "extensions": [
+          ".tea"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tea",
+        "scopeName": "source.tea",
+        "path": "./syntaxes/tea.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "generate": "node --import tsx scripts/generate-syntax.ts",
+    "test": "vitest run test",
+    "check": "npm run generate -- --check && npm test",
+    "package:vsix": "npm run generate && npm run check && npx --yes @vscode/vsce@3.9.2 package --no-dependencies --out tea-language-support.vsix",
+    "install:code": "npm run package:vsix && code --install-extension ./tea-language-support.vsix --force",
+    "install:cursor": "npm run package:vsix && cursor --install-extension ./tea-language-support.vsix --force"
+  },
+  "files": [
+    "syntaxes/tea.tmLanguage.json",
+    "language-configuration.json",
+    "README.md",
+    "CHANGELOG.md"
+  ]
+}

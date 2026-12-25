@@ -1,0 +1,10 @@
+//@version=1
+
+
+len = input.int(9, "Length")
+
+daily = request.security(syminfo.tickerid, "D", ta.ema(close, len))
+gap = close - daily
+prev = daily[1]
+emit "output0" gap
+emit "output1" prev

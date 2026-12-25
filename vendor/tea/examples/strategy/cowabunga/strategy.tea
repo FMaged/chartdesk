@@ -1,0 +1,142 @@
+//@version=1
+// Clean-room conversion of the inspected Pine v2 Cowabunga strategy. The
+// source is two-sided and uses long lookbacks on a 15-minute chart rather than
+// true higher-timeframe requests; both behaviors are preserved here.
+
+
+import broker
+import portfolio
+import trade
+
+pine_rma(float source, int length) =>
+	seed = ta.sma(source, length)
+	var float value = na
+	if na(value)
+		value := seed
+	else
+		value := (value * (length - 1) + source) / length
+	value
+
+pine_rsi(float source, int length) =>
+	change = source - source[1]
+	up = pine_rma(math.max(change, 0.0), length)
+	down = pine_rma(math.max(-change, 0.0), length)
+	down == 0.0 ? 100.0 : up == 0.0 ? 0.0 : 100.0 - 100.0 / (1.0 + up / down)
+
+long_stoch_length = input.int(162, "4h-proxy stochastic length", minval=1, maxval=1000)
+long_stoch_smooth_k = input.int(48, "4h-proxy stochastic K smoothing", minval=1, maxval=500)
+long_stoch_smooth_d = input.int(48, "4h-proxy stochastic D smoothing", minval=1, maxval=500)
+short_stoch_length = input.int(10, "15m stochastic length", minval=1, maxval=500)
+short_stoch_smooth_k = input.int(3, "15m stochastic K smoothing", minval=1, maxval=100)
+short_stoch_smooth_d = input.int(3, "15m stochastic D smoothing", minval=1, maxval=100)
+long_rsi_length = input.int(240, "4h-proxy RSI length", minval=1, maxval=1000)
+short_rsi_length = input.int(9, "15m RSI length", minval=1, maxval=500)
+macd_fast_length = input.int(12, "MACD fast length", minval=1, maxval=500)
+macd_slow_length = input.int(26, "MACD slow length", minval=1, maxval=500)
+macd_signal_length = input.int(9, "MACD signal length", minval=1, maxval=500)
+take_profit_ticks = input.float(1000.0, "Take profit ticks", minval=0.0)
+stop_loss_ticks = input.float(0.0, "Stop loss ticks", minval=0.0)
+trailing_points = input.float(400.0, "Trailing activation ticks", minval=0.0)
+trailing_offset = input.float(0.0, "Trailing offset ticks", minval=0.0)
+session_start_minute = input.int(300, "Session start minute UTC", minval=0, maxval=1439)
+session_end_minute = input.int(960, "Session end minute UTC", minval=1, maxval=1440)
+initial_cash = input.float(100000.0, "Initial cash", minval=1.0)
+fixed_quantity = input.float(10000.0, "Fixed order quantity", minval=0.00000001)
+tick_size = input.float(0.01, "Instrument tick size", minval=0.00000001)
+
+var strat = trade.path(
+	broker = broker.new(
+		commission = broker.commissionRate(0.0),
+		slippage = broker.slippageRate(0.0)
+	),
+	portfolio = portfolio.new(
+		initialCash = initial_cash,
+		pyramiding = 1,
+		marginLong = 0.0,
+		marginShort = 0.0
+	)
+)
+
+// A market target fills at the next open. The split path phases let the
+// resulting fill-derived exit inspect that open and only the path after it.
+primary = strat.begin_bar(open, high, low, close, bar_index)
+if not na(primary.pending) and strat.position_quantity() != 0.0
+	average = strat.position_avg_price()
+	is_long_position = strat.position_quantity() > 0.0
+	float exit_target = na
+	float fixed_stop = na
+	float trail_price = na
+	float trail_distance = na
+	if take_profit_ticks >= 1.0
+		exit_target := is_long_position ? average + take_profit_ticks * tick_size : average - take_profit_ticks * tick_size
+	if stop_loss_ticks >= 1.0
+		fixed_stop := is_long_position ? average - stop_loss_ticks * tick_size : average + stop_loss_ticks * tick_size
+	if trailing_points >= 1.0 and trailing_offset >= 1.0
+		trail_price := is_long_position ? average + trailing_points * tick_size : average - trailing_points * tick_size
+		trail_distance := trailing_offset * tick_size
+	if not na(exit_target) and na(fixed_stop) and na(trail_price)
+		strat.exit("Cowabunga Target", fromEntry = primary.pending.commandId, target = exit_target, activateOnEntryBar = true)
+	else if na(exit_target) and not na(fixed_stop) and na(trail_price)
+		strat.exit("Cowabunga Stop", fromEntry = primary.pending.commandId, stop = fixed_stop, activateOnEntryBar = true)
+	else if na(exit_target) and na(fixed_stop) and not na(trail_price)
+		strat.exit("Cowabunga Trail", fromEntry = primary.pending.commandId, activateOnEntryBar = true, trailPrice = trail_price, trailOffset = trail_distance)
+	else if not na(exit_target) or not na(fixed_stop) or not na(trail_price)
+		strat.exit("Cowabunga Exit", fromEntry = primary.pending.commandId, stop = fixed_stop, target = exit_target, activateOnEntryBar = true, trailPrice = trail_price, trailOffset = trail_distance)
+strat.continue_bar(open, high, low, close)
+
+stoch_long_raw = ta.stoch(close, high, low, long_stoch_length)
+stoch_long_k = ta.sma(stoch_long_raw, long_stoch_smooth_k)
+stoch_long_d = ta.sma(stoch_long_k, long_stoch_smooth_d)
+stoch_short_raw = ta.stoch(close, high, low, short_stoch_length)
+stoch_short_k = ta.sma(stoch_short_raw, short_stoch_smooth_k)
+stoch_short_d = ta.sma(stoch_short_k, short_stoch_smooth_d)
+rsi_long = pine_rsi(close, long_rsi_length)
+rsi_short = pine_rsi(close, short_rsi_length)
+fast_ma = ta.ema(close, macd_fast_length)
+slow_ma = ta.ema(close, macd_slow_length)
+macd_line = fast_ma - slow_ma
+macd_signal = ta.ema(macd_line, macd_signal_length)
+ema_5 = ta.ema(close, 5)
+ema_10 = ta.ema(close, 10)
+ema_80 = ta.ema(close, 80)
+ema_162 = ta.ema(close, 162)
+
+minute_of_day = int(math.floor(float(time % 86400000) / 60000.0))
+in_session = minute_of_day >= session_start_minute and minute_of_day < session_end_minute
+
+long_filter = in_session and rsi_long <= 80.0 and stoch_long_k >= stoch_long_d and stoch_long_k <= 80.0 and ema_80 >= ema_162
+long_trigger_filter = rsi_short <= 80.0 and stoch_short_k >= stoch_short_d and stoch_short_k <= 80.0 and fast_ma >= slow_ma and ema_5 >= ema_10
+long_signal = ta.crossover(close, ema_5) and long_filter and long_trigger_filter
+
+short_filter = in_session and rsi_long >= 20.0 and stoch_long_k <= stoch_long_d and stoch_long_k >= 20.0 and ema_80 <= ema_162
+short_trigger_filter = rsi_short >= 20.0 and stoch_short_k <= stoch_short_d and stoch_short_k >= 20.0 and fast_ma <= slow_ma and ema_5 <= ema_10
+short_signal = ta.crossunder(close, ema_5) and short_filter and short_trigger_filter
+
+if long_signal
+	if strat.position_quantity() != fixed_quantity
+		strat.cancel("Cowabunga Short")
+		strat.rebalance("Cowabunga Long", trade.targetQuantity(fixed_quantity))
+if short_signal
+	// The source evaluates the short block after the long block, so a rare
+	// same-bar conflict is resolved to the short target.
+	if strat.position_quantity() != -fixed_quantity
+		strat.cancel("Cowabunga Long")
+		strat.rebalance("Cowabunga Short", trade.targetQuantity(-fixed_quantity))
+
+strat.end_bar(close, false)
+metrics = strat.snapshot()
+
+plot("close", close, "close")
+plot("EMA 5", ema_5, "EMA 5")
+plot("EMA 10", ema_10, "EMA 10")
+plot("MACD line", macd_line, "MACD line")
+plot("MACD signal (source computes but does not filter on it)", macd_signal, "MACD signal (source computes but does not filter on it)")
+plot("long signal", long_signal ? 1.0 : 0.0, "long signal")
+plot("short signal", short_signal ? 1.0 : 0.0, "short signal")
+plot("signed position quantity", metrics.positionQuantity, "signed position quantity")
+plot("equity", metrics.equity, "equity")
+plot("realized pnl", metrics.realizedPnl, "realized pnl")
+plot("fill count", metrics.fillCount, "fill count")
+plot("round trips", metrics.roundTripCount, "round trips")
+plot("maximum drawdown", metrics.maxDrawdown, "maximum drawdown")
+plot("total return", metrics.totalReturn, "total return")

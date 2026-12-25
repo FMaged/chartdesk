@@ -1,0 +1,17 @@
+// Purpose: Rejected fixture — a function-local series request context must fail before runtime mutation or suspension is possible.
+
+//@version=1
+
+
+struct Counter
+    int value
+    int advance(string symbol) =>
+        this.value := this.value + 1
+        ignored = request.security(symbol, "D", close)
+        this.value
+
+varip Counter counter = Counter.new(0)
+returned = counter.advance(close > 3 ? "X" : "Y")
+
+emit "output0" counter.value
+emit "output1" returned

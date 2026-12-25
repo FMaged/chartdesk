@@ -1,0 +1,792 @@
+{
+  "version": 1,
+  "oracle": {
+    "kind": "tea-contract",
+    "description": "Hand-calculated observable values for struct-reference aliasing and rebinding, collection-header value semantics, historical references, shallow const, and typed-empty sized arrays. Unselected ternary arms do not execute; marker values remain 1 and 0. Named emissions retain the independently derived values; the former two-channel observation is emitted as two scalar columns after one ordered function call.",
+    "references": ["../../../../../docs/memory-model.md"]
+  },
+  "tolerance": {
+    "absolute": 0,
+    "relative": 0
+  },
+  "outputs": [
+    {
+      "name": "output0",
+      "type": "int"
+    },
+    {
+      "name": "output1",
+      "type": "int"
+    },
+    {
+      "name": "output2",
+      "type": "int"
+    },
+    {
+      "name": "output3",
+      "type": "int"
+    },
+    {
+      "name": "output4",
+      "type": "int"
+    },
+    {
+      "name": "output5",
+      "type": "int"
+    },
+    {
+      "name": "output6",
+      "type": "int"
+    },
+    {
+      "name": "output7",
+      "type": "int"
+    },
+    {
+      "name": "output8",
+      "type": "int"
+    },
+    {
+      "name": "output9",
+      "type": "int"
+    },
+    {
+      "name": "output10",
+      "type": "int"
+    },
+    {
+      "name": "output11",
+      "type": "int"
+    },
+    {
+      "name": "output12",
+      "type": "int"
+    },
+    {
+      "name": "output13",
+      "type": "int"
+    },
+    {
+      "name": "output14",
+      "type": "int"
+    },
+    {
+      "name": "output15",
+      "type": "int"
+    },
+    {
+      "name": "output16",
+      "type": "int"
+    },
+    {
+      "name": "output17",
+      "type": "int"
+    },
+    {
+      "name": "output18",
+      "type": "int"
+    },
+    {
+      "name": "output19",
+      "type": "int"
+    },
+    {
+      "name": "output20",
+      "type": "int"
+    },
+    {
+      "name": "output21",
+      "type": "int"
+    },
+    {
+      "name": "output22",
+      "type": "int"
+    },
+    {
+      "name": "output23",
+      "type": "int"
+    },
+    {
+      "name": "output24",
+      "type": "int"
+    },
+    {
+      "name": "output25",
+      "type": "int"
+    },
+    {
+      "name": "output26",
+      "type": "int"
+    },
+    {
+      "name": "output27",
+      "type": "int"
+    },
+    {
+      "name": "output28",
+      "type": "int"
+    },
+    {
+      "name": "output29",
+      "type": "int"
+    },
+    {
+      "name": "output30",
+      "type": "int"
+    },
+    {
+      "name": "output31",
+      "type": "int"
+    },
+    {
+      "name": "output32",
+      "type": "int"
+    },
+    {
+      "name": "output33",
+      "type": "int"
+    },
+    {
+      "name": "output34",
+      "type": "int"
+    },
+    {
+      "name": "output35",
+      "type": "int"
+    },
+    {
+      "name": "output36",
+      "type": "int"
+    },
+    {
+      "name": "output37",
+      "type": "int"
+    },
+    {
+      "name": "output_color",
+      "type": "color"
+    },
+    {
+      "name": "output38",
+      "type": "int"
+    }
+  ],
+  "rows": [
+    {
+      "row": 0,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": -1
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 100
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 11
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 11
+        },
+        {
+          "name": "output8",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output9",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output10",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output11",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output12",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output13",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output14",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output15",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output16",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output17",
+          "provisional": false,
+          "value": -1
+        },
+        {
+          "name": "output18",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output19",
+          "provisional": false,
+          "value": -1
+        },
+        {
+          "name": "output20",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output21",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output22",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output23",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output24",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output25",
+          "provisional": false,
+          "value": -10
+        },
+        {
+          "name": "output26",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output27",
+          "provisional": false,
+          "value": 9
+        },
+        {
+          "name": "output28",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output29",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output30",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output31",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output32",
+          "provisional": false,
+          "value": 30
+        },
+        {
+          "name": "output33",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output34",
+          "provisional": false,
+          "value": 20
+        },
+        {
+          "name": "output35",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output36",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output37",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output_color",
+          "provisional": false,
+          "value": {"r": 255, "g": 82, "b": 82, "a": 255}
+        },
+        {
+          "name": "output38",
+          "provisional": false,
+          "value": 2
+        }
+      ]
+    },
+    {
+      "row": 1,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 11
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 100
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 12
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 12
+        },
+        {
+          "name": "output8",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output9",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output10",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output11",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output12",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output13",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output14",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output15",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output16",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output17",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output18",
+          "provisional": false,
+          "value": 101
+        },
+        {
+          "name": "output19",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output20",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output21",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output22",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output23",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output24",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output25",
+          "provisional": false,
+          "value": -10
+        },
+        {
+          "name": "output26",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output27",
+          "provisional": false,
+          "value": 9
+        },
+        {
+          "name": "output28",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output29",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output30",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output31",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output32",
+          "provisional": false,
+          "value": 30
+        },
+        {
+          "name": "output33",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output34",
+          "provisional": false,
+          "value": 20
+        },
+        {
+          "name": "output35",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output36",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output37",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output_color",
+          "provisional": false,
+          "value": {"r": 255, "g": 82, "b": 82, "a": 255}
+        },
+        {
+          "name": "output38",
+          "provisional": false,
+          "value": 2
+        }
+      ]
+    },
+    {
+      "row": 2,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 12
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 11
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 100
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 13
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 13
+        },
+        {
+          "name": "output8",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output9",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output10",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output11",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output12",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output13",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output14",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output15",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output16",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output17",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output18",
+          "provisional": false,
+          "value": 102
+        },
+        {
+          "name": "output19",
+          "provisional": false,
+          "value": 102
+        },
+        {
+          "name": "output20",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output21",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output22",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output23",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output24",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output25",
+          "provisional": false,
+          "value": -10
+        },
+        {
+          "name": "output26",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output27",
+          "provisional": false,
+          "value": 9
+        },
+        {
+          "name": "output28",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output29",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output30",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output31",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output32",
+          "provisional": false,
+          "value": 30
+        },
+        {
+          "name": "output33",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output34",
+          "provisional": false,
+          "value": 20
+        },
+        {
+          "name": "output35",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output36",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output37",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output_color",
+          "provisional": false,
+          "value": {"r": 255, "g": 82, "b": 82, "a": 255}
+        },
+        {
+          "name": "output38",
+          "provisional": false,
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "deviations": []
+}

@@ -1,0 +1,9 @@
+//@version=1
+
+
+double(x) =>
+	x * 2
+
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+emit "output0" double(fast - slow)

@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "oracle": {
+    "kind": "specification-derived",
+    "description": "A typed expression whose runtime value is na makes every comparison false, including inequality; direct bare-na operands are a separate compile error covered by checker tests.",
+    "references": [
+      "https://www.tradingview.com/pine-script-docs/language/type-system/#na-value"
+    ]
+  },
+  "tolerance": {
+    "absolute": 0,
+    "relative": 0
+  },
+  "outputs": [
+    {
+      "name": "output0",
+      "type": "int"
+    },
+    {
+      "name": "output1",
+      "type": "int"
+    },
+    {
+      "name": "output2",
+      "type": "int"
+    },
+    {
+      "name": "output3",
+      "type": "int"
+    }
+  ],
+  "rows": [
+    {
+      "row": 0,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "row": 1,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "row": 2,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 1
+        }
+      ]
+    }
+  ],
+  "deviations": []
+}

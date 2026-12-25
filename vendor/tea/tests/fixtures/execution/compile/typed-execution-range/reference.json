@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "oracle": {
+    "kind": "tea-contract",
+    "description": "Hand-calculated Batch Recipe builtins over a five-row epoch-ms axis, with a deterministic 1700000000000 execution clock and a two-row request tail whose child indices restart at zero.",
+    "references": [
+      "../../../../../docs/runtime.md",
+      "../../../../../docs/requests.md"
+    ]
+  },
+  "tolerance": {
+    "absolute": 0,
+    "relative": 0
+  },
+  "outputs": [
+    {
+      "name": "output0",
+      "type": "int"
+    },
+    {
+      "name": "output2",
+      "type": "int"
+    },
+    {
+      "name": "output4",
+      "type": "int"
+    },
+    {
+      "name": "output5",
+      "type": "int"
+    },
+    {
+      "name": "output6",
+      "type": "int"
+    },
+    {
+      "name": "output7",
+      "type": "int"
+    }
+  ],
+  "rows": [
+    {
+      "row": 0,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 1000
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1700000000000
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 53
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": -1
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "row": 1,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 2000
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1700000000000
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 53
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "row": 2,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 3000
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1700000000000
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": null
+        }
+      ]
+    },
+    {
+      "row": 3,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 4000
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 3
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1700000000000
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "row": 4,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 5000
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 4
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 1700000000000
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 52
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 10
+        }
+      ]
+    }
+  ],
+  "requestRows": {
+    "tailPosition": 2
+  },
+  "deviations": []
+}

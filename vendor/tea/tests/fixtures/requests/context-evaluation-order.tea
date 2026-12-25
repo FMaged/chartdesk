@@ -1,0 +1,23 @@
+// Purpose: Rejected fixture — named request context arguments depend on mutable per-row state and must fail before lowering.
+
+//@version=1
+
+
+type ContextOrder
+    int calls
+    string next(string first, string second) =>
+        selected = if this.calls == 0
+            first
+        else
+            second
+        this.calls := this.calls + 1
+        selected
+
+order = ContextOrder.new(0)
+requested = request.security(
+    timeframe = order.next("D", "X"),
+    expression = close,
+    symbol = order.next("D", "X"))
+
+emit "output0" requested
+emit "output1" order.calls

@@ -1,0 +1,14 @@
+node_modules/
+coverage/
+dist/
+*.log
+*.tsbuildinfo
+*.vsix
+*.tgz
+.DS_Store
+.env
+.env.*
+!.env.example
+.obsidian/
+# Plans are local notes and never committed; CI rejects them.
+plans/

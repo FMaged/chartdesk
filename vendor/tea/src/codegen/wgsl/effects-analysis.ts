@@ -1,0 +1,378 @@
+// Purpose: Prove a fixed per-row sparse-effect bound and deterministic string
+// ids before WGSL emission so the host never reverse-engineers shader source.
+
+import type {Pos} from '../../base/pos';
+import {fatal} from '../../base/print';
+import {
+  isExpr,
+  IrKind,
+  PlaceKind,
+  type IrExpr,
+  type IrStmt,
+  type Name,
+} from '../../ir/node';
+import type {IrFunc, Program} from '../../ir/program';
+import {TypeKind} from '../../ir/type';
+import {visitExprChildren, visitStmtChildren} from '../../ir/visit';
+
+export interface WgslEffectAnalysis {
+  readonly maxEffectsPerRow: number;
+  readonly literalStrings: readonly string[];
+}
+
+export class WgslEffectAnalysisError extends Error {
+  constructor(
+    message: string,
+    readonly pos?: Pos,
+  ) {
+    super(message);
+    this.name = 'WgslEffectAnalysisError';
+  }
+}
+
+export function analyzeWgslEffects(program: Program): WgslEffectAnalysis {
+  return Object.freeze({
+    maxEffectsPerRow: new EffectBound(program).analyze(),
+    literalStrings: collectLiteralStrings(program),
+  });
+}
+
+// Literal strings become artifact-owned ids. Walk the executable graph in
+// deterministic evaluation order and enter each called function at its first
+// call site. Declaration metadata and unreachable functions do not consume ids.
+export function collectLiteralStrings(program: Program): readonly string[] {
+  const strings = new Set<string>();
+  const names = new Set<Name>();
+  const funcs = new Set<IrFunc>();
+
+  const visitName = (name: Name): void => {
+    if (names.has(name)) return;
+    names.add(name);
+  };
+
+  const visitFunc = (func: IrFunc): void => {
+    if (funcs.has(func)) return;
+    funcs.add(func);
+    if (func.callMode !== 'free') visitName(func.receiver);
+    func.params.forEach(visitName);
+    func.locals.forEach(visitName);
+    visitExpr(func.body);
+  };
+
+  const visitArgs = (
+    args: readonly IrExpr[],
+    order: readonly number[],
+  ): void => {
+    validateEvaluationOrder(args, order);
+    order.forEach(index => visitExpr(args[index]));
+  };
+
+  const visitStmt = (stmt: IrStmt): void => {
+    if (isExpr(stmt)) return visitExpr(stmt);
+    visitStmtChildren(stmt, visitExpr);
+  };
+
+  function visitExpr(expr: IrExpr): void {
+    if (
+      expr.kind === IrKind.Const &&
+      expr.type.kind === TypeKind.String &&
+      typeof expr.value === 'string'
+    ) {
+      strings.add(expr.value);
+    } else if (expr.kind === IrKind.Read || expr.kind === IrKind.HistRead) {
+      if (expr.place.kind === PlaceKind.Name) visitName(expr.place.name);
+    } else if (
+      expr.kind === IrKind.CallFunc ||
+      expr.kind === IrKind.CallNative
+    ) {
+      if (expr.receiver !== null) visitExpr(expr.receiver);
+      visitArgs(expr.args, expr.argumentEvaluationOrder);
+      if (expr.kind === IrKind.CallFunc) visitFunc(expr.func);
+      return;
+    } else if (expr.kind === IrKind.NewStruct) {
+      visitArgs(expr.args, expr.argumentEvaluationOrder);
+      return;
+    }
+    visitExprChildren(expr, visitExpr, visitStmt);
+  }
+
+  program.packageGlobals.forEach(visitName);
+  program.init.forEach(visitStmt);
+  program.body.forEach(visitStmt);
+  return Object.freeze([...strings]);
+}
+
+class EffectBound {
+  private readonly functionBounds = new Map<IrFunc, number>();
+  private readonly activeFunctions = new Set<IrFunc>();
+
+  constructor(private readonly program: Program) {}
+
+  analyze(): number {
+    // Effects in bind/initializer contexts are rejected by the checker. Keep
+    // this assertion fail-closed because GPU chunks size only per-row records.
+    const initializationEffects = sum(this.program.init, stmt =>
+      this.stmt(stmt),
+    );
+    if (initializationEffects !== 0) {
+      throw new WgslEffectAnalysisError(
+        'GPU effect transport cannot size initialization-time emissions',
+      );
+    }
+    for (const stmt of this.program.body) {
+      if (stmt.kind === IrKind.InitName && this.expr(stmt.value) !== 0) {
+        throw new WgslEffectAnalysisError(
+          `GPU effect transport cannot execute emissions from persistent initializer '${stmt.name.name}'`,
+          stmt.value.pos,
+        );
+      }
+    }
+    return checkedBound(sum(this.program.body, stmt => this.stmt(stmt)));
+  }
+
+  private stmt(stmt: IrStmt): number {
+    if (isExpr(stmt)) return this.expr(stmt);
+    switch (stmt.kind) {
+      case IrKind.InitName: {
+        const bound = this.expr(stmt.value);
+        if (bound !== 0) {
+          throw new WgslEffectAnalysisError(
+            `GPU effect transport cannot execute emissions from persistent initializer '${stmt.name.name}'`,
+            stmt.value.pos,
+          );
+        }
+        return 0;
+      }
+      case IrKind.Assign:
+        return checkedAdd(
+          this.expr(stmt.target),
+          this.expr(stmt.value),
+          stmt.pos,
+        );
+      case IrKind.Return:
+        return stmt.value === null ? 0 : this.expr(stmt.value);
+      case IrKind.Emit:
+        return checkedAdd(
+          this.expr(stmt.value),
+          stmt.output.mode === 'append' ? 1 : 0,
+          stmt.pos,
+        );
+      case IrKind.Break:
+      case IrKind.Continue:
+        return 0;
+      default:
+        return unreachableStmt(stmt);
+    }
+  }
+
+  private expr(expr: IrExpr): number {
+    switch (expr.kind) {
+      case IrKind.Const:
+      case IrKind.Read:
+        return 0;
+      case IrKind.HistRead:
+        return expr.offset === null ? 0 : this.expr(expr.offset);
+      case IrKind.Binary:
+        // And/Or are lazy, but executing the right side remains the maximum.
+        return checkedAdd(this.expr(expr.x), this.expr(expr.y), expr.pos);
+      case IrKind.Unary:
+        return this.expr(expr.x);
+      case IrKind.CallFunc:
+      case IrKind.CallNative:
+        return checkedAdd(
+          checkedAdd(
+            expr.receiver === null ? 0 : this.expr(expr.receiver),
+            this.args(expr.args, expr.argumentEvaluationOrder),
+            expr.pos,
+          ),
+          expr.kind === IrKind.CallFunc ? this.func(expr.func, expr.pos) : 0,
+          expr.pos,
+        );
+      case IrKind.NewStruct:
+        return this.args(expr.args, expr.argumentEvaluationOrder);
+      case IrKind.MakeTuple:
+        return sum(expr.elems, elem => this.expr(elem));
+      case IrKind.TupleGet:
+      case IrKind.Selector:
+        return this.expr(expr.x);
+      case IrKind.IfExpr:
+        return checkedAdd(
+          this.expr(expr.cond),
+          Math.max(
+            this.expr(expr.then),
+            expr.else === null ? 0 : this.expr(expr.else),
+          ),
+          expr.pos,
+        );
+      case IrKind.SwitchExpr:
+        return this.switchExpr(expr);
+      case IrKind.ForExpr:
+        return this.forExpr(expr);
+      case IrKind.ForInExpr: {
+        const collection = this.expr(expr.x);
+        const body = this.expr(expr.body);
+        if (body === 0) return collection;
+        throw new WgslEffectAnalysisError(
+          'GPU effect transport cannot prove a bound for collection iteration',
+          expr.pos,
+        );
+      }
+      case IrKind.WhileExpr: {
+        const condition = this.expr(expr.cond);
+        const body = this.expr(expr.body);
+        if (condition === 0 && body === 0) return 0;
+        throw new WgslEffectAnalysisError(
+          'GPU effect transport cannot prove a bound for while iteration',
+          expr.pos,
+        );
+      }
+      case IrKind.BlockExpr:
+        return checkedAdd(
+          sum(expr.stmts, stmt => this.stmt(stmt)),
+          expr.value === null ? 0 : this.expr(expr.value),
+          expr.pos,
+        );
+      default:
+        return unreachableExpr(expr);
+    }
+  }
+
+  private args(args: readonly IrExpr[], order: readonly number[]): number {
+    validateEvaluationOrder(args, order);
+    return sum(order, index => this.expr(args[index]));
+  }
+
+  private func(func: IrFunc, pos: Pos): number {
+    const cached = this.functionBounds.get(func);
+    if (cached !== undefined) return cached;
+    if (this.activeFunctions.has(func)) {
+      throw new WgslEffectAnalysisError(
+        `GPU effect transport cannot prove a bound for recursive function '${func.name}'`,
+        pos,
+      );
+    }
+    this.activeFunctions.add(func);
+    try {
+      const bound = this.expr(func.body);
+      this.functionBounds.set(func, bound);
+      return bound;
+    } finally {
+      this.activeFunctions.delete(func);
+    }
+  }
+
+  private switchExpr(
+    expr: Extract<IrExpr, {kind: typeof IrKind.SwitchExpr}>,
+  ): number {
+    const subject = expr.subject === null ? 0 : this.expr(expr.subject);
+    let testedPatterns = 0;
+    let selectedMaximum = 0;
+    for (const arm of expr.arms) {
+      if (arm.pattern !== null) {
+        testedPatterns = checkedAdd(
+          testedPatterns,
+          this.expr(arm.pattern),
+          expr.pos,
+        );
+      }
+      selectedMaximum = Math.max(
+        selectedMaximum,
+        checkedAdd(testedPatterns, this.expr(arm.body), expr.pos),
+      );
+    }
+    return checkedAdd(subject, selectedMaximum, expr.pos);
+  }
+
+  private forExpr(
+    expr: Extract<IrExpr, {kind: typeof IrKind.ForExpr}>,
+  ): number {
+    const setup = checkedAdd(
+      checkedAdd(this.expr(expr.from), this.expr(expr.to), expr.pos),
+      expr.step === null ? 0 : this.expr(expr.step),
+      expr.pos,
+    );
+    const body = this.expr(expr.body);
+    if (body === 0) return setup;
+    const from = constInteger(expr.from);
+    const to = constInteger(expr.to);
+    const step = expr.step === null ? 1 : constInteger(expr.step);
+    if (from === null || to === null || step === null || step === 0) {
+      throw new WgslEffectAnalysisError(
+        'GPU effect transport requires compile-time integer for bounds and a non-zero step',
+        expr.pos,
+      );
+    }
+    const iterations =
+      step > 0
+        ? from > to
+          ? 0
+          : Math.floor((to - from) / step) + 1
+        : from < to
+          ? 0
+          : Math.floor((from - to) / -step) + 1;
+    return checkedAdd(
+      setup,
+      checkedMultiply(iterations, body, expr.pos),
+      expr.pos,
+    );
+  }
+}
+
+function validateEvaluationOrder(
+  args: readonly IrExpr[],
+  order: readonly number[],
+): void {
+  if (
+    order.length !== args.length ||
+    new Set(order).size !== args.length ||
+    order.some(index => index < 0 || index >= args.length)
+  ) {
+    fatal('malformed argument evaluation order in WGSL effect analysis');
+  }
+}
+
+function constInteger(expr: IrExpr): number | null {
+  return expr.kind === IrKind.Const &&
+    typeof expr.value === 'number' &&
+    Number.isSafeInteger(expr.value)
+    ? expr.value
+    : null;
+}
+
+function checkedAdd(left: number, right: number, pos?: Pos): number {
+  return checkedBound(left + right, pos);
+}
+
+function checkedMultiply(left: number, right: number, pos?: Pos): number {
+  return checkedBound(left * right, pos);
+}
+
+function checkedBound(value: number, pos?: Pos): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) {
+    throw new WgslEffectAnalysisError(
+      'GPU per-row effect bound exceeds the u32 transport domain',
+      pos,
+    );
+  }
+  return value;
+}
+
+function sum<T>(values: readonly T[], project: (value: T) => number): number {
+  let total = 0;
+  for (const value of values) {
+    total = checkedAdd(total, project(value));
+  }
+  return total;
+}
+
+function unreachableExpr(expr: never): never {
+  return fatal(
+    `unhandled WGSL effect-analysis expression ${JSON.stringify(expr)}`,
+  );
+}
+
+function unreachableStmt(stmt: never): never {
+  return fatal(
+    `unhandled WGSL effect-analysis statement ${JSON.stringify(stmt)}`,
+  );
+}

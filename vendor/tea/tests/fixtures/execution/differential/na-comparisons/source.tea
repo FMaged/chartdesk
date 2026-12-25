@@ -1,0 +1,7 @@
+//@version=1
+
+previous = close[1]
+emit "output0" previous == 1 ? 1 : 0
+emit "output1" previous != 1 ? 1 : 0
+emit "output2" close == 1 ? 1 : 0
+emit "output3" close != 1 ? 1 : 0

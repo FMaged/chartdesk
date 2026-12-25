@@ -1,0 +1,11 @@
+//@version=1
+
+
+lookback = input.int(20, "Lookback")
+
+a = close[3]
+b = close[lookback]
+c = open[bar_index % 5]
+hl = high + low
+d = hl[2]
+emit "output0" a + b + c + d

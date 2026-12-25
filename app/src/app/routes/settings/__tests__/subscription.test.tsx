@@ -1,0 +1,106 @@
+// Purpose: Verify Subscription scopes billing to the signed-in local account, offers sign-in while signed out, and preserves customer management without data admission.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { PropsWithChildren } from "react";
+import { expect, test, vi } from "vitest";
+import type { AppTransport } from "@openchart/app/lib/transport/transport";
+import { AppHostProvider } from "@openchart/app/lib/host/host";
+import { testAppHost } from "@openchart/app/testing/test-utils";
+import SubscriptionSettings from "@openchart/app/app/routes/settings/subscription";
+
+const context = vi.hoisted(() => ({
+  transport: undefined as AppTransport | undefined,
+}));
+const clerk = vi.hoisted(() => ({ openSignIn: vi.fn() }));
+vi.mock("react-router", () => ({ useOutletContext: () => context }));
+vi.mock("@clerk/react", () => ({
+  useClerk: () => clerk,
+  useUser: () => ({ user: { id: "user_1" } }),
+}));
+vi.mock("@openchart/app/app/routes/settings/settings-page", () => ({
+  SettingsPage: ({ children }: PropsWithChildren) => children,
+}));
+
+function showSettings() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <AppHostProvider value={testAppHost()}>
+        <SubscriptionSettings />
+      </AppHostProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+test("a signed-out account is offered Clerk sign-in without reading billing", async () => {
+  const billing = vi.fn();
+  context.transport = {
+    rpc: {
+      providers: { refresh: { mutate: vi.fn() } },
+      access: {
+        auth: {
+          getState: { query: vi.fn(async () => ({ status: "signed-out" })) },
+        },
+        billing: { getSubscription: { query: billing } },
+      },
+    },
+    events: { subscribe: () => ({ unsubscribe() {} }) },
+  } as unknown as AppTransport;
+  showSettings();
+  await userEvent.click(await screen.findByRole("button", { name: "Sign in" }));
+  expect(clerk.openSignIn).toHaveBeenCalledOnce();
+  expect(billing).not.toHaveBeenCalled();
+});
+
+test("signed-in billing refreshes facts without offers or provider activation", async () => {
+  const billing = vi.fn(async (): Promise<object> => ({ status: "none" }));
+  const refresh = vi.fn(async () => {});
+  context.transport = {
+    rpc: {
+      providers: { refresh: { mutate: refresh } },
+      access: {
+        auth: {
+          getState: {
+            query: vi.fn(async () => ({
+              status: "signed-in",
+              user: { id: "user_1" },
+            })),
+          },
+        },
+        billing: { getSubscription: { query: billing } },
+      },
+    },
+    events: { subscribe: () => ({ unsubscribe() {} }) },
+  } as unknown as AppTransport;
+  const client = showSettings();
+  expect(await screen.findByText("No existing subscription.")).toBeVisible();
+  expect(billing).toHaveBeenCalledOnce();
+  expect(client.getQueryData(["billing", "user_1"])).toEqual({
+    status: "none",
+  });
+  expect(
+    screen.queryByRole("button", { name: "Subscribe" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("textbox", { name: "Invitation code" }),
+  ).not.toBeInTheDocument();
+  billing.mockResolvedValue({
+    status: "trialing",
+    planId: "openchart",
+    interval: "month",
+    currentPeriodStart: "2026-10-01T12:00:00.000Z",
+    currentPeriodEnd: "2026-10-31T12:00:00.000Z",
+    cancelAtPeriodEnd: false,
+    cancelAt: null,
+  });
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(await screen.findByText("Free trial")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Manage subscription" }),
+  ).toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
+});

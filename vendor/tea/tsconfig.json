@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "allowJs": true,
+    "noEmit": true,
+    "types": ["node"],
+    "strict": true,
+    "isolatedModules": true
+  },
+  // runtime.ts at the package root is design notes, not compiling source.
+  "include": [
+    "src",
+    "tests",
+    "scripts",
+    "examples",
+    "editors/vscode/scripts",
+    "editors/vscode/test",
+    "website/docusaurus.config.ts",
+    "website/sidebars.ts",
+    "website/scripts"
+  ]
+}

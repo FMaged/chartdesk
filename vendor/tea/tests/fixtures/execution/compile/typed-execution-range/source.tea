@@ -1,0 +1,28 @@
+//@version=1
+
+
+emit "output0" time
+emit "output2" bar_index
+emit "output4" timenow
+
+firstBit = barstate.isfirst ? 1 : 0
+historyBit = barstate.ishistory ? 4 : 0
+realtimeBit = barstate.isrealtime ? 8 : 0
+confirmedBit = barstate.isconfirmed ? 16 : 0
+newBit = barstate.isnew ? 32 : 0
+barstateCode = firstBit + historyBit + realtimeBit + confirmedBit + newBit
+emit "output5" barstateCode
+
+previousFirstBit = barstate.isfirst[1] ? 1 : 0
+previousHistoryBit = barstate.ishistory[1] ? 4 : 0
+previousRealtimeBit = barstate.isrealtime[1] ? 8 : 0
+previousConfirmedBit = barstate.isconfirmed[1] ? 16 : 0
+previousNewBit = barstate.isnew[1] ? 32 : 0
+previousBarstateCode = if bar_index > 0
+    previousFirstBit + previousHistoryBit + previousRealtimeBit + previousConfirmedBit + previousNewBit
+else
+    -1
+emit "output6" previousBarstateCode
+
+tailPosition = request.security("", "", bar_index * 10)
+emit "output7" tailPosition

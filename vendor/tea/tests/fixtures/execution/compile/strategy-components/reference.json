@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "oracle": {
+    "kind": "tea-contract",
+    "description": "Hand-calculated next-open all-in and all-out fills with 10% adverse slippage and fees, followed by deterministic portfolio accounting.",
+    "references": [
+      "../../../../../docs/strategy.md",
+      "../../../../../docs/memory-model.md"
+    ]
+  },
+  "tolerance": {
+    "absolute": 1e-12,
+    "relative": 1e-12
+  },
+  "outputs": [
+    {
+      "name": "output0",
+      "type": "float"
+    },
+    {
+      "name": "output1",
+      "type": "float"
+    },
+    {
+      "name": "output2",
+      "type": "float"
+    },
+    {
+      "name": "output3",
+      "type": "float"
+    },
+    {
+      "name": "output4",
+      "type": "float"
+    },
+    {
+      "name": "output5",
+      "type": "int"
+    },
+    {
+      "name": "output6",
+      "type": "int"
+    },
+    {
+      "name": "output7",
+      "type": "float"
+    }
+  ],
+  "rows": [
+    {
+      "row": 0,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 121
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 121
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 0
+        }
+      ]
+    },
+    {
+      "row": 1,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 10
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 110
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 11
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 0.09090909090909091
+        }
+      ]
+    },
+    {
+      "row": 2,
+      "emissions": [
+        {
+          "name": "output0",
+          "provisional": false,
+          "value": 162
+        },
+        {
+          "name": "output1",
+          "provisional": false,
+          "value": 0
+        },
+        {
+          "name": "output2",
+          "provisional": false,
+          "value": 162
+        },
+        {
+          "name": "output3",
+          "provisional": false,
+          "value": 41
+        },
+        {
+          "name": "output4",
+          "provisional": false,
+          "value": 29
+        },
+        {
+          "name": "output5",
+          "provisional": false,
+          "value": 2
+        },
+        {
+          "name": "output6",
+          "provisional": false,
+          "value": 1
+        },
+        {
+          "name": "output7",
+          "provisional": false,
+          "value": 0.09090909090909091
+        }
+      ]
+    }
+  ],
+  "deviations": []
+}

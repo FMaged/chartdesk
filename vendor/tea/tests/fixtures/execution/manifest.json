@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "aggregate-values",
+      "kind": "compile-through",
+      "source": "compile/aggregate-values/source.tea",
+      "data": "compile/aggregate-values/data.csv",
+      "reference": "compile/aggregate-values/reference.json",
+      "sha256": {
+        "source": "dd3f2cc1b22890a46fe53d488c34f7df8525cf5b78dfabf5ad4e88f4d3530297",
+        "data": "cff07aff370ed4b45ff408cc12757ef70c0617a547db33fd01207e76b49aa382",
+        "reference": "d0f7e46a019e5792934efc46457515e192e2ea44135ea2d8547dd9bbba9eb112"
+      }
+    },
+    {
+      "id": "input-family",
+      "kind": "compile-through",
+      "source": "compile/input-family/source.tea",
+      "data": "compile/input-family/data.csv",
+      "reference": "compile/input-family/reference.json",
+      "sha256": {
+        "source": "30fb87e7e6938c1a166f5861bc68d52f2e4b08a87e1cd6117877525b8589d7ff",
+        "data": "93754f8fb16b8238a4b98d72546f706a1d572082973c724cb7007916b3c719e1",
+        "reference": "c76dd17cef3843beaf40c6754bd991f6e82360027e5cd3c91b23022cbd20a086"
+      }
+    },
+    {
+      "id": "typed-execution-range",
+      "kind": "compile-through",
+      "source": "compile/typed-execution-range/source.tea",
+      "data": "compile/typed-execution-range/data.csv",
+      "reference": "compile/typed-execution-range/reference.json",
+      "sha256": {
+        "source": "1e39fca10f3d96e94b14367d3dfdb46eaf66d7c31dabfcf947a1c3a8e87ced18",
+        "data": "8730fbf989456c0374879b32ca59c411fface63b3b84c5b09a39fcbd9bf1921a",
+        "reference": "f615097bac1958a6af60ea4feb5eac9f9b73c50707b354f5892cff43a50715c6"
+      }
+    },
+    {
+      "id": "strategy-components",
+      "kind": "compile-through",
+      "source": "compile/strategy-components/source.tea",
+      "data": "compile/strategy-components/data.csv",
+      "reference": "compile/strategy-components/reference.json",
+      "sha256": {
+        "source": "6738c8ea014ac482ea8043900b91b1a79eb9c0d144c3f608eb191d87f411bbce",
+        "data": "e1e088513ef236556ec9f781dfec7aa0df1ceae7b93683320391039f0a985a9b",
+        "reference": "477606f22061bdb1078f1d5032f1d5876cf29341b5a35b6dbad2011b9b5ccfaa"
+      }
+    },
+    {
+      "id": "moving-averages",
+      "kind": "differential",
+      "source": "differential/moving-averages/source.tea",
+      "data": "differential/moving-averages/data.csv",
+      "reference": "differential/moving-averages/reference.json",
+      "sha256": {
+        "source": "4391b13d0b55eb348f5cf7709f58bf6ebc771019afe20b5feb92a60f5795107f",
+        "data": "72c3d6f074bccf21aa309c239059b920af80bde0e8692cb8acb8e2253bfc7eab",
+        "reference": "340040e1a505c6e944c8744fb4f93d19f3b94fc6b1173f44e659d489d65302c8"
+      }
+    },
+    {
+      "id": "na-comparisons",
+      "kind": "differential",
+      "source": "differential/na-comparisons/source.tea",
+      "data": "differential/na-comparisons/data.csv",
+      "reference": "differential/na-comparisons/reference.json",
+      "sha256": {
+        "source": "dd8e6ca00f16bdf56fd69b62d38bc9b860b333401f3074dde70582ce9ee704f4",
+        "data": "b893313e6346dcfa94990c4e875c80b61923481fe625d5932b304455f1c3c2df",
+        "reference": "ec5d1c01bd2abb1205b96e17493bea3a9c740dc88cfce450030fb73e778cc674"
+      }
+    },
+    {
+      "id": "geometry",
+      "kind": "differential",
+      "source": "differential/geometry/source.tea",
+      "data": "differential/geometry/data.csv",
+      "reference": "differential/geometry/reference.json",
+      "sha256": {
+        "source": "e88476bd31276d3ca9bbea7b127544006533a97af72406a02293d7a9d107ff7d",
+        "data": "a63801dbcfe26e9bab0e3b42f898f13c18c516e6ad4d372c0ce2334a30844785",
+        "reference": "b9f8d36e84dd6f3a9a98891a9816497ede92b8205602d08744c262372b720b2c"
+      }
+    },
+    {
+      "id": "named-series-input",
+      "kind": "compile-through",
+      "source": "compile/named-series-input/source.tea",
+      "data": "compile/named-series-input/data.csv",
+      "reference": "compile/named-series-input/reference.json",
+      "sha256": {
+        "source": "8bad4f2bed3aea89ee8d82192e6853f68a2d8cdfe4caf5733b870d03e0b7fa49",
+        "data": "077db4923c2108a3fcf714f5b4e8a5da498e0f2e5288fa0e671ad24a3c6e66ce",
+        "reference": "d9b5c3fec3bb27dfcb68093ece6eef61c8518b1c91bd2911dfdb98576e4ea27c"
+      }
+    }
+  ],
+  "deviations": {
+    "path": "deviations.json",
+    "sha256": "0fbd3e5e8dd1bcfab9bb5b32ee78e7710709c3a1d1835c253f78ba1ade5500e7"
+  }
+}

@@ -1,0 +1,192 @@
+//@version=1
+// Clean-room implementation of the published Swing Core + Dip profile from
+// Alpha Regime Reversion Pro. Allocation changes fill at the next bar's open.
+
+
+import broker
+import portfolio
+import trade
+
+// Keep Pine's SMA-seeded Wilder RSI state explicit and self-contained in this
+// historical profile.
+type PineRsi
+	float previous = na
+	float gainSum = 0.0
+	float lossSum = 0.0
+	float averageGain = na
+	float averageLoss = na
+	int samples = 0
+
+	float update(float source, int length) =>
+		if not na(this.previous)
+			change = source - this.previous
+			gain = math.max(change, 0.0)
+			loss = math.max(-change, 0.0)
+			nextSamples = this.samples + 1
+			if nextSamples <= length
+				this.gainSum := this.gainSum + gain
+				this.lossSum := this.lossSum + loss
+				if nextSamples == length
+					this.averageGain := this.gainSum / length
+					this.averageLoss := this.lossSum / length
+			else
+				this.averageGain := (this.averageGain * (length - 1.0) + gain) / length
+				this.averageLoss := (this.averageLoss * (length - 1.0) + loss) / length
+			this.samples := nextSamples
+		this.previous := source
+		float result = na
+		if not na(this.averageGain) and not na(this.averageLoss)
+			result := this.averageLoss == 0.0 ? 100.0 : this.averageGain == 0.0 ? 0.0 : 100.0 - 100.0 / (1.0 + this.averageGain / this.averageLoss)
+		result
+
+benchmark_symbol = input.symbol("QQQ", "Macro regime symbol")
+maximum_allocation = input.float(75.0, "Maximum allocation percent", minval=5.0, maxval=100.0)
+core_allocation = input.float(50.0, "Core allocation percent", minval=0.0, maxval=100.0)
+dip_allocation = input.float(75.0, "Dip allocation percent", minval=0.0, maxval=100.0)
+enforce_risk_cap = input.int(1, "Risk cap: 0 off, 1 on", minval=0, maxval=1)
+account_risk_limit = input.float(6.0, "Maximum planned account risk percent", minval=0.25, maxval=25.0)
+regime_length = input.int(200, "Regime average length", minval=100, maxval=400)
+entry_buffer_percent = input.float(1.0, "Risk-on buffer percent", minval=0.0, maxval=20.0)
+exit_buffer_percent = input.float(1.0, "Risk-off buffer percent", minval=0.0, maxval=20.0)
+require_stock_regime = input.int(1, "Require stock regime: 0 no, 1 yes", minval=0, maxval=1)
+use_liquidity_filter = input.int(1, "Liquidity filter: 0 off, 1 on", minval=0, maxval=1)
+minimum_dollar_volume_millions = input.float(20.0, "Minimum dollar volume millions", minval=0.0)
+swing_fast_length = input.int(20, "Fast trend EMA", minval=5, maxval=100)
+swing_slow_length = input.int(50, "Slow trend EMA", minval=10, maxval=200)
+deep_rsi_length = input.int(2, "Deep dip RSI length", minval=2, maxval=10)
+deep_rsi_level = input.float(15.0, "Deep dip RSI level", minval=1.0, maxval=40.0)
+shallow_rsi_length = input.int(4, "Shallow dip RSI length", minval=2, maxval=20)
+shallow_rsi_level = input.float(40.0, "Shallow dip RSI level", minval=5.0, maxval=60.0)
+rebound_sma_length = input.int(5, "Rebound SMA length", minval=2, maxval=20)
+rebound_rsi_level = input.float(70.0, "Rebound RSI level", minval=50.0, maxval=95.0)
+maximum_dip_bars = input.int(10, "Maximum dip bars", minval=1, maxval=50)
+swing_stop_percent = input.float(8.0, "Emergency stop percent", minval=2.0, maxval=25.0)
+cooldown_bars = input.int(5, "Cooldown bars", minval=0, maxval=50)
+start_time = input.time(1483228800000, "Start time")
+end_time = input.time(4102444800000, "End time")
+initial_cash = input.float(100000.0, "Initial cash", minval=1.0)
+fee_rate = input.float(0.0005, "Fee rate", minval=0.0, maxval=0.05)
+tick_size = input.float(0.01, "Instrument tick size", minval=0.00000001)
+slippage_ticks = input.float(1.0, "Adverse slippage in ticks", minval=0.0, maxval=100.0)
+
+var strat = trade.ohlc(
+	broker = broker.new(
+		commission = broker.commissionRate(fee_rate),
+		slippage = broker.slippageTicks(slippage_ticks, tick_size),
+		processOrdersOnClose = false
+	),
+	portfolio = portfolio.new(
+		initialCash = initial_cash,
+		pyramiding = 1,
+		marginLong = 100.0,
+		marginShort = 100.0
+	)
+)
+var deep_rsi_state = PineRsi.new()
+var shallow_rsi_state = PineRsi.new()
+var bool swing_risk_on = false
+var bool dip_active = false
+var int dip_start_bar = na
+var int lockout_until_bar = na
+var float active_stop = na
+var float commanded_target = 0.0
+float missing_float = na
+int missing_int = na
+
+quantity_before_open = strat.position_quantity()
+matches = strat.begin_bar(open, high, low, bar_index)
+position_increased = strat.position_quantity() > quantity_before_open + 0.0000001
+
+if not na(matches.exit)
+	active_stop := missing_float
+	lockout_until_bar := bar_index + cooldown_bars
+
+just_exited = quantity_before_open > 0.0 and strat.position_quantity() == 0.0
+if just_exited
+	lockout_until_bar := bar_index + cooldown_bars
+
+stock_average = ta.sma(close, regime_length)
+fast_ema = ta.ema(close, swing_fast_length)
+slow_ema = ta.ema(close, swing_slow_length)
+rebound_average = ta.sma(close, rebound_sma_length)
+deep_rsi = deep_rsi_state.update(close, deep_rsi_length)
+shallow_rsi = shallow_rsi_state.update(close, shallow_rsi_length)
+average_dollar_volume = ta.sma(close * volume, 20)
+benchmark_close = request.security(benchmark_symbol, "D", close)
+benchmark_average = request.security(benchmark_symbol, "D", ta.sma(close, regime_length))
+
+date_open = time >= start_time and time <= end_time
+liquidity_open = use_liquidity_filter == 0 or average_dollar_volume >= minimum_dollar_volume_millions * 1000000.0
+ready = date_open and not na(stock_average) and not na(benchmark_average) and liquidity_open
+lockout_active = not na(lockout_until_bar) and bar_index < lockout_until_bar
+can_start = not lockout_active
+
+trend_strong = fast_ema > slow_ema and close > slow_ema
+deep_dip = deep_rsi < deep_rsi_level and close < fast_ema
+shallow_dip = trend_strong and shallow_rsi < shallow_rsi_level and close <= fast_ema * 1.01
+dip_signal = deep_dip or shallow_dip
+
+if not ready
+	swing_risk_on := false
+	dip_active := false
+else
+	stock_entry_open = require_stock_regime == 0 or close > stock_average * (1.0 + entry_buffer_percent / 100.0)
+	stock_exit_hit = require_stock_regime == 1 and close < stock_average * (1.0 - exit_buffer_percent / 100.0)
+	benchmark_entry_open = benchmark_close > benchmark_average * (1.0 + entry_buffer_percent / 100.0)
+	benchmark_exit_hit = benchmark_close < benchmark_average * (1.0 - exit_buffer_percent / 100.0)
+	if not swing_risk_on and stock_entry_open and benchmark_entry_open and can_start
+		swing_risk_on := true
+		dip_active := false
+	if swing_risk_on and (stock_exit_hit or benchmark_exit_hit)
+		swing_risk_on := false
+		dip_active := false
+	if swing_risk_on and dip_signal and not dip_active
+		dip_active := true
+		dip_start_bar := bar_index
+	rebound_complete = close > rebound_average and deep_rsi > rebound_rsi_level
+	dip_timed_out = dip_active and not na(dip_start_bar) and bar_index - dip_start_bar >= maximum_dip_bars
+	if dip_active and (rebound_complete or dip_timed_out)
+		dip_active := false
+		dip_start_bar := missing_int
+
+target_percent = 0.0
+if swing_risk_on and not lockout_active
+	target_percent := math.min(core_allocation, maximum_allocation)
+	if dip_active
+		target_percent := math.min(math.max(dip_allocation, core_allocation), maximum_allocation)
+	if enforce_risk_cap == 1 and swing_stop_percent > 0.0
+		target_percent := math.min(target_percent, 100.0 * account_risk_limit / swing_stop_percent)
+	// Published allocations are whole 5% account increments and round down.
+	target_percent := math.floor(target_percent / 5.0) * 5.0
+
+if math.abs(target_percent - commanded_target) >= 0.5
+	strat.rebalance("ARR allocation", trade.targetPercentOfEquity(target_percent))
+	commanded_target := target_percent
+
+if position_increased
+	candidate_stop = strat.position_avg_price() * (1.0 - swing_stop_percent / 100.0)
+	active_stop := na(active_stop) ? candidate_stop : math.max(active_stop, candidate_stop)
+	strat.exit("ARR risk stop", fromEntry = "ARR allocation", stop = active_stop, activateOnEntryBar = true)
+if strat.position_quantity() == 0.0
+	active_stop := missing_float
+
+strat.mark(close)
+strat.finish(false)
+metrics = strat.snapshot()
+
+plot("close", close, "close")
+plot("stock regime average", stock_average, "stock regime average")
+plot("benchmark close", benchmark_close, "benchmark close")
+plot("benchmark regime average", benchmark_average, "benchmark regime average")
+plot("fast EMA", fast_ema, "fast EMA")
+plot("slow EMA", slow_ema, "slow EMA")
+plot("target allocation percent", target_percent, "target allocation percent")
+plot("dip active", dip_active ? 1.0 : 0.0, "dip active")
+plot("position quantity", metrics.positionQuantity, "position quantity")
+plot("equity", metrics.equity, "equity")
+plot("realized pnl", metrics.realizedPnl, "realized pnl")
+plot("total fees", metrics.totalFees, "total fees")
+plot("fill count", metrics.fillCount, "fill count")
+plot("round trips", metrics.roundTripCount, "round trips")
+plot("maximum drawdown", metrics.maxDrawdown, "maximum drawdown")
+plot("total return", metrics.totalReturn, "total return")
