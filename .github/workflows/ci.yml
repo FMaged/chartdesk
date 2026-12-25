@@ -48,6 +48,36 @@ jobs:
       - name: Validate
         run: npm run ${{ matrix.phase }}
 
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install Tea's supported npm version
+        run: npm install --global npm@11.11.1
+      - uses: extractions/setup-just@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Install dependencies
+        run: just install --frozen-lockfile
+      # Two steps, so the memory of the first is free for the second.
+      - name: Build the server
+        run: just build server
+      - name: Build the UI
+        run: just build ui
+      - name: Run the build away from the source code
+        run: just smoke
+
   secrets:
     name: Leaked credentials
     runs-on: ubuntu-latest

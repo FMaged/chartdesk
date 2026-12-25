@@ -51,7 +51,7 @@ Component-private hooks stay beside their component. Features never import each 
 - The host injects the required AppHost and account provider through bootstrap.
   App shares host operations through AppHostProvider; consumers use useAppHost.
   `openPath` and `revealPath` are optional: hide their actions when missing.
-  Use `just desktop` and Computer Use for UI debugging; there is no browser entry.
+  `platform/web/src/ui.tsx` is the browser entry; build it with `just build ui`.
   There is no sign-in; the account provider is the place for a future one.
   MSW is test-only.
 - `lib/transport/transport.ts` owns the backend connection (origin, optional token), tRPC,

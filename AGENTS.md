@@ -5,19 +5,19 @@ AGENTS.md and [architecture](docs/architecture/code-organization.md) before edit
 
 ## Boundaries
 
-- Desktop hosts the server; shared code never imports platforms. Common never
+- `platform/web` hosts the server and app; shared code never imports platforms. Common never
   imports app/server. App's server imports are type-only contracts.
 - Features compose at the app root. Tea remains independent; product bindings
   belong in server. Follow existing owner patterns and descriptive names.
 - Effect errors live at their owner. Before Effect changes, read
   [Effect's guide](node_modules/effect/AGENTS.md).
-- Read [app/DESIGN.md](app/DESIGN.md) before UI changes. Use Computer Use for
-  desktop verification. Draw diagrams in fenced Mermaid blocks.
+- Read [app/DESIGN.md](app/DESIGN.md) before UI changes. Verify the UI
+  in a browser. Draw diagrams in fenced Mermaid blocks.
 
 ## Commands and documentation
 
-Run commands from the repository root through `just`: `install`, `desktop`,
-`check`, `format-fix`. `just check` must pass before opening a PR.
+Run commands from the repository root through `just`: `install`, `build`,
+`smoke`, `start`, `check`, `format-fix`. `just check` must pass before opening a PR.
 Public APIs need self-contained TSDoc covering behavior, ownership, cleanup,
 failures, and examples. Keep local AGENTS.md files under 200 words.
 

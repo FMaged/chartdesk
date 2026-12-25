@@ -203,10 +203,9 @@ noninteractive. Normal Links preserve navigation, keyboard behavior and the
 shell's unsaved-draft guard. Feed references share the same destinations; their
 existing reads still own labels and Chart-to-Dashboard resolution.
 
-Local application development uses `just desktop`, with renderer HMR inside
-Electron. Interactive debugging and verification use Computer Use in the Desktop
-window. There is no standalone browser entry or Vite backend proxy. There
-is no sign-in.
+`just build` bundles the app and server into `platform/web/dist`, `just smoke`
+tests that folder, and `just start` runs it at one address. There is no
+development server with live updates, and no sign-in.
 
 `server/index.ts` owns HTTP/Hose composition and the root router. It mounts
 `resources`, `feed`, `access`, `events`, `agent`, `config`, `models`, and `workspace`.

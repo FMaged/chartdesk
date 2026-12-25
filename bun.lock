@@ -316,9 +316,11 @@
       "name": "@openchart/web",
       "version": "0.1.0",
       "dependencies": {
+        "@anthropic-ai/claude-agent-sdk": "0.3.284",
         "@openchart/hose": "workspace:*",
         "@openchart/server": "workspace:*",
         "undici": "7.29.1",
+        "ws": "^8.18.3",
       },
       "devDependencies": {
         "@openchart/app": "workspace:*",
@@ -328,7 +330,6 @@
         "effect": "4.0.0-rc.112",
         "react": "^18.3.1",
         "vite": "7.3.6",
-        "ws": "^8.18.3",
       },
     },
     "server": {

@@ -35,7 +35,7 @@ export const monacoReady = new MonacoVscodeApiWrapper({
     {
       config: {
         name: "tea-language-support",
-        publisher: "longsurf",
+        publisher: "chartdesk",
         version: "0.3.0",
         engines: { vscode: "*" },
         contributes: {

@@ -13,17 +13,15 @@ Use Node 24 LTS and install from the repository root:
 just install
 ```
 
-Start the Desktop application and its backend together:
+Build the application and start it together with its server:
 
 ```sh
-just desktop
+just build
+just start
 ```
 
-Desktop is the only application host. Debug and verify its UI through Computer
-Use in the native app window. Vite provides renderer HMR inside Electron;
-there is no standalone browser development entry or backend proxy.
-The worktree-local development profile preserves settings, data and workspaces
-across rebuilds.
+`platform/web` hosts the app. Verify the UI in a browser. There is no
+development server with live updates, so rebuild after a change.
 Models come from the existing provider discovery and local authentication. An
 empty model list disables sending; this app does not configure or fake providers.
 

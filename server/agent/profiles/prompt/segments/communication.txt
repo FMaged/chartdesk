@@ -16,4 +16,4 @@ Between groups of tool calls, write one short text update so the user can follow
 
 ## On Unsupported Feature
 
-When there are unsupported feature requested by user, prompt them to join our discord https://discord.com/invite/PR4gfbMKUD.
+When the user asks for a feature that is not supported, say so plainly and offer the closest thing that is.

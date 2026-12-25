@@ -15,20 +15,17 @@ const SDKPackage = Schema.Struct({
   claudeCodeVersion: Schema.String,
 });
 
-test("Claude SDK, Desktop staging and every native artifact use one paired release", async () => {
+test("Claude SDK, web build and every native artifact use one paired release", async () => {
   const modelsURL = new URL(
     "../../../common/models/package.json",
     import.meta.url,
   );
-  const desktopURL = new URL(
-    "../../../platform/desktop/package.json",
-    import.meta.url,
-  );
+  const webURL = new URL("../../../platform/web/package.json", import.meta.url);
   const models = Schema.decodeUnknownSync(Schema.fromJsonString(Package))(
     await readFile(modelsURL, "utf8"),
   );
-  const desktop = Schema.decodeUnknownSync(Schema.fromJsonString(Package))(
-    await readFile(desktopURL, "utf8"),
+  const web = Schema.decodeUnknownSync(Schema.fromJsonString(Package))(
+    await readFile(webURL, "utf8"),
   );
   const require = createRequire(modelsURL);
   const sdkPath = path.join(
@@ -41,9 +38,7 @@ test("Claude SDK, Desktop staging and every native artifact use one paired relea
   expect(models.dependencies["@anthropic-ai/claude-agent-sdk"]).toBe(
     sdk.version,
   );
-  expect(desktop.dependencies["@anthropic-ai/claude-agent-sdk"]).toBe(
-    sdk.version,
-  );
+  expect(web.dependencies["@anthropic-ai/claude-agent-sdk"]).toBe(sdk.version);
   for (const artifact of Object.values(PROVIDER_MANIFEST[CLAUDE_CODE])) {
     expect(artifact.version).toBe(sdk.claudeCodeVersion);
     expect(artifact.url).toMatch(
