@@ -7,6 +7,7 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { TRPCClientError } from "@trpc/client";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   createTransport,
@@ -19,6 +20,7 @@ import {
   workspacesQueryOptions,
   subscribeWorkspaceInvalidation,
   useWorkspaceFileMutations,
+  registrationProblem,
   useCreateWorkspace,
   defaultWorkspaceQueryOptions,
   duplicateWorkspaceFile,
@@ -68,67 +70,51 @@ function setup() {
   return { transport, client };
 }
 
-test("folder selection registers once and refreshes the workspace directory; cancel does neither", async () => {
+test("registering a folder refreshes the workspace directory and never retries a failure", async () => {
   const { transport, client } = setup();
   const options = workspacesQueryOptions(transport);
   client.setQueryData(options.queryKey, []);
-  const pickDirectory = vi
-    .fn<() => Promise<string | null>>()
-    .mockResolvedValue(null);
-  const { result } = renderHook(
-    () => useCreateWorkspace(transport, pickDirectory),
-    {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    },
-  );
-  await act(async () => {
-    expect(await result.current.mutateAsync()).toBeNull();
+  const { result } = renderHook(() => useCreateWorkspace(transport), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
   });
-  expect(rpc.resources.workspace.register.mutate).not.toHaveBeenCalled();
-  expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(false);
-  pickDirectory.mockResolvedValue("/chosen/folder");
+  const register = rpc.resources.workspace.register.mutate;
+  register.mockRejectedValueOnce(new Error("Offline"));
+  await act(async () => {
+    await expect(result.current.mutateAsync("/chosen/folder")).rejects.toThrow(
+      "Offline",
+    );
+  });
+  expect(register).toHaveBeenCalledOnce();
   const workspace = { id: "wsp_new", root: "/chosen/folder" };
-  rpc.resources.workspace.register.mutate.mockResolvedValue(workspace);
+  register.mockResolvedValue(workspace);
+  client.setQueryData(options.queryKey, []);
   await act(async () => {
-    expect(await result.current.mutateAsync()).toEqual(workspace);
+    expect(await result.current.mutateAsync("/chosen/folder")).toEqual(
+      workspace,
+    );
   });
-  expect(
-    rpc.resources.workspace.register.mutate,
-  ).toHaveBeenCalledExactlyOnceWith({ root: "/chosen/folder" });
+  expect(register).toHaveBeenLastCalledWith({ root: "/chosen/folder" });
   expect(client.getQueryState(options.queryKey)?.isInvalidated).toBe(true);
 });
 
-test("folder picker and registration failures propagate without retrying", async () => {
-  const { transport, client } = setup();
-  const pickDirectory = vi
-    .fn<() => Promise<string | null>>()
-    .mockRejectedValueOnce(new Error("Picker failed"));
-  const { result } = renderHook(
-    () => useCreateWorkspace(transport, pickDirectory),
-    {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
+test("a refused folder shows the server's reason without its technical prefix", () => {
+  const reason = "Workspace root must be a directory.";
+  const refused = TRPCClientError.from({
+    error: {
+      code: -32600,
+      message: `workspace state is invalid: ${reason}`,
+      data: {
+        resourceStateInvalid: {
+          resource: "workspace",
+          issues: [{ code: "workspace.root", path: "/root", message: reason }],
+        },
+      },
     },
-  );
-  await act(async () => {
-    await expect(result.current.mutateAsync()).rejects.toThrow("Picker failed");
   });
-  expect(pickDirectory).toHaveBeenCalledOnce();
-  expect(rpc.resources.workspace.register.mutate).not.toHaveBeenCalled();
-  pickDirectory.mockResolvedValue("/chosen/folder");
-  rpc.resources.workspace.register.mutate.mockRejectedValueOnce(
-    new Error("Workspace already registered"),
-  );
-  await act(async () => {
-    await expect(result.current.mutateAsync()).rejects.toThrow(
-      "Workspace already registered",
-    );
-  });
-  expect(pickDirectory).toHaveBeenCalledTimes(2);
-  expect(rpc.resources.workspace.register.mutate).toHaveBeenCalledOnce();
+  expect(registrationProblem(refused)).toBe(reason);
+  expect(registrationProblem(new Error("Offline"))).toBe("Offline");
 });
 
 test("file/registry changes and reconnect restart reads on the same SSE connection", async () => {

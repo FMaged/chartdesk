@@ -21,7 +21,6 @@ import { createQueryClient } from "@openchart/app/lib/react-query/react-query";
 import {
   findErrorToast,
   renderWithToaster,
-  testAppHost,
 } from "@openchart/app/testing/test-utils";
 
 const convertMessage = (message: ThreadMessageLike) => message;
@@ -61,7 +60,7 @@ function harness(
   const iconQuery = vi.fn().mockResolvedValue(null);
   const openFile = vi.fn();
   const openPath = vi.fn().mockResolvedValue(undefined);
-  const appHost = testAppHost(browser ? {} : { openPath });
+  const appHost = browser ? {} : { openPath };
   const workspaces = vi.fn().mockResolvedValue({
     items: [
       { id: "wsp_original", root: "/workspace" },

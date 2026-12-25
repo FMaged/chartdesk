@@ -1,10 +1,7 @@
-import {
-  renderWithToaster as render,
-  testAppHost,
-} from "@openchart/app/testing/test-utils";
+import { renderWithToaster as render } from "@openchart/app/testing/test-utils";
 import { findErrorToast } from "@openchart/app/testing/test-utils";
 import userEvent from "@testing-library/user-event";
-import { AppHostProvider } from "@openchart/app/lib/host/host";
+import { AppHostProvider, type AppHost } from "@openchart/app/lib/host/host";
 import { createQueryClient } from "@openchart/app/lib/react-query/react-query";
 // Purpose: Verify draft preservation, disk-hash saves, the breadcrumb and each toolbar's file actions independently of Monaco's browser runtime.
 import { useState } from "react";
@@ -177,14 +174,12 @@ function setup(
   const containerApi = { getPanel: vi.fn(), addPanel: vi.fn() };
   const saves = new Map<string, () => Promise<void>>();
   const openReference = vi.fn();
-  const host = testAppHost(
-    browser
-      ? {}
-      : {
-          openPath: vi.fn(async () => {}),
-          revealPath: vi.fn(async () => {}),
-        },
-  );
+  const host: AppHost = browser
+    ? {}
+    : {
+        openPath: vi.fn(async () => {}),
+        revealPath: vi.fn(async () => {}),
+      };
   const view = render(
     <AppHostProvider value={host}>
       <QueryClientProvider client={client}>

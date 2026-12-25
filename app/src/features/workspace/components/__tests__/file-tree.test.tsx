@@ -17,7 +17,6 @@ import {
 import { WorkspaceContext } from "@openchart/app/features/workspace/components/context";
 import { AppHostProvider, type AppHost } from "@openchart/app/lib/host/host";
 import { createTransport } from "@openchart/app/lib/transport/transport";
-import { testAppHost } from "@openchart/app/testing/test-utils";
 
 const rpc = vi.hoisted(() => ({
   workspace: { listDirectory: { query: vi.fn() }, read: { query: vi.fn() } },
@@ -63,7 +62,7 @@ function setup(
           dark: false,
         }}
       >
-        <AppHostProvider value={testAppHost(host)}>
+        <AppHostProvider value={host}>
           <FileTree
             workspace={{ id: "wsp_test", root: "/workspaces/default" }}
             dirty={new Set()}

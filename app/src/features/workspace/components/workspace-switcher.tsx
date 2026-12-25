@@ -1,4 +1,5 @@
 // Purpose: Pick the one registered Workspace a view shows, and manage registrations from the same menu.
+import { useState } from "react";
 import {
   ChevronsUpDown,
   Folder,
@@ -17,12 +18,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@openchart/app/components/ui/dropdown";
-import { useAppHost } from "@openchart/app/lib/host/host";
-import {
-  useCreateWorkspace,
-  workspaceName,
-} from "@openchart/app/lib/workspace/workspace";
-import { useWorkspaceView } from "./context";
+import { workspaceName } from "@openchart/app/lib/workspace/workspace";
+import { AddWorkspaceDialog } from "./add-workspace-dialog";
 
 type Workspace = { id: string; root: string };
 
@@ -49,75 +46,74 @@ export function WorkspaceSwitcher({
   onReveal?: () => void;
   onCollapse: () => void;
 }) {
-  const { transport } = useWorkspaceView();
-  const { pickDirectory } = useAppHost();
-  const register = useCreateWorkspace(transport, pickDirectory);
+  const [adding, setAdding] = useState(false);
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          title={selected?.root}
-          aria-label={`Browse workspace: ${selected ? workspaceName(selected.root) : "none"}`}
-          // Styled like the header's Widgets picker; sized to its name, it
-          // shrinks and truncates when the row is narrow.
-          className="h-7 min-w-0 shrink justify-start gap-1.5 px-2 font-medium"
-          onKeyDown={(event) => event.stopPropagation()}
-        >
-          <Folder aria-hidden className="shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate">
-            {selected ? workspaceName(selected.root) : "Workspace"}
-          </span>
-          <ChevronsUpDown
-            aria-hidden
-            className="shrink-0 text-muted-foreground"
-          />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-56">
-        <DropdownMenuRadioGroup
-          value={selected?.id}
-          onValueChange={(id) => onSelect(id)}
-        >
-          {workspaces.map((workspace) => (
-            <DropdownMenuRadioItem
-              key={workspace.id}
-              value={workspace.id}
-              title={workspace.root}
-            >
-              <span className="truncate">{workspaceName(workspace.root)}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        {onReveal ? (
-          <DropdownMenuItem disabled={!selected} onSelect={onReveal}>
-            <FolderOpen /> Reveal in Finder
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            title={selected?.root}
+            aria-label={`Browse workspace: ${selected ? workspaceName(selected.root) : "none"}`}
+            // Styled like the header's Widgets picker; sized to its name, it
+            // shrinks and truncates when the row is narrow.
+            className="h-7 min-w-0 shrink justify-start gap-1.5 px-2 font-medium"
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <Folder aria-hidden className="shrink-0 text-muted-foreground" />
+            <span className="min-w-0 truncate">
+              {selected ? workspaceName(selected.root) : "Workspace"}
+            </span>
+            <ChevronsUpDown
+              aria-hidden
+              className="shrink-0 text-muted-foreground"
+            />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-56">
+          <DropdownMenuRadioGroup
+            value={selected?.id}
+            onValueChange={(id) => onSelect(id)}
+          >
+            {workspaces.map((workspace) => (
+              <DropdownMenuRadioItem
+                key={workspace.id}
+                value={workspace.id}
+                title={workspace.root}
+              >
+                <span className="truncate">
+                  {workspaceName(workspace.root)}
+                </span>
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+          <DropdownMenuSeparator />
+          {onReveal ? (
+            <DropdownMenuItem disabled={!selected} onSelect={onReveal}>
+              <FolderOpen /> Reveal in Finder
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem onSelect={onCollapse}>
+            <ListCollapse /> Collapse all
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem onSelect={onCollapse}>
-          <ListCollapse /> Collapse all
-        </DropdownMenuItem>
-        {selected && defaultId && selected.id !== defaultId ? (
-          <DropdownMenuItem onSelect={() => onForget(selected)}>
-            <FolderMinus /> Forget workspace
+          {selected && defaultId && selected.id !== defaultId ? (
+            <DropdownMenuItem onSelect={() => onForget(selected)}>
+              <FolderMinus /> Forget workspace
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setAdding(true)}>
+            <FolderPlus /> Add workspace…
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          disabled={register.isPending}
-          onSelect={() =>
-            register.mutate(undefined, {
-              onSuccess: (workspace) => {
-                if (workspace) onSelect(workspace.id);
-              },
-            })
-          }
-        >
-          <FolderPlus /> Add workspace…
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {adding ? (
+        <AddWorkspaceDialog
+          onClose={() => setAdding(false)}
+          onAdded={onSelect}
+        />
+      ) : null}
+    </>
   );
 }

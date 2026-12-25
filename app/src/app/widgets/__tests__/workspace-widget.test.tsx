@@ -14,7 +14,6 @@ import type { DockviewReadyEvent } from "dockview-react";
 import { TooltipProvider } from "@openchart/app/components/ui/tooltip";
 import { WidgetHost } from "@openchart/app/features/dashboard/components/widget-host";
 import { AppHostProvider } from "@openchart/app/lib/host/host";
-import { testAppHost } from "@openchart/app/testing/test-utils";
 import { useWidget } from "@openchart/app/hooks/use-widget";
 import { workspaceWidget } from "@openchart/app/features/workspace/components/widget";
 import {
@@ -157,7 +156,7 @@ test("keeps dirty drafts across layout refreshes, checks every widget on navigat
     <QueryClientProvider client={client}>
       <AuiProvider config={context}>
         <TooltipProvider>
-          <AppHostProvider value={testAppHost()}>
+          <AppHostProvider value={{}}>
             <RouterProvider router={router} />
           </AppHostProvider>
         </TooltipProvider>

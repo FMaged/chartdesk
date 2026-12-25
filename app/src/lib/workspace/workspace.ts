@@ -1,5 +1,7 @@
 // Purpose: Reads Workspace files with Query and refreshes them through the shared SSE connection.
 
+import type { AppRouter } from "@openchart/server/contract";
+import { isTRPCClientError } from "@trpc/client";
 import {
   queryOptions,
   useMutation,
@@ -11,7 +13,6 @@ import { z } from "zod/v3";
 import { createContext, type ReactNode } from "react";
 import { create } from "zustand";
 import type { AppTransport } from "@openchart/app/lib/transport/transport";
-import type { AppHost } from "@openchart/app/lib/host/host";
 import { observeWorkspaceQueries } from "./workspace-observation";
 
 type FileRpc = AppTransport["rpc"]["workspace"];
@@ -236,25 +237,25 @@ async function refresh(queryClient: QueryClient, queryKey: readonly unknown[]) {
   await queryClient.invalidateQueries({ queryKey });
 }
 
-/** Pick and register an existing folder; cancellation leaves the registry unchanged. Never retries native dialogs or writes. @example const create = useCreateWorkspace(transport, pickDirectory); create.mutate(); */
-export function useCreateWorkspace(
-  transport: AppTransport,
-  pickDirectory: AppHost["pickDirectory"],
-) {
+/** Register an existing folder by its absolute path. Never retries; the caller shows failures, see `registrationProblem`. @example const create = useCreateWorkspace(transport); create.mutate("/home/me/studies"); */
+export function useCreateWorkspace(transport: AppTransport) {
   const queryClient = useQueryClient();
   return useMutation({
-    meta: { errorTitle: "Couldn’t create workspace" },
-    mutationFn: async () => {
-      const root = await pickDirectory();
-      if (root === null) return null;
-      return transport.rpc.resources.workspace.register.mutate({ root });
-    },
+    meta: { silent: true },
+    mutationFn: (root: string) =>
+      transport.rpc.resources.workspace.register.mutate({ root }),
     retry: false,
-    onSettled: (workspace) =>
-      workspace === null
-        ? undefined
-        : refresh(queryClient, workspacesQueryOptions(transport).queryKey),
+    onSettled: () =>
+      refresh(queryClient, workspacesQueryOptions(transport).queryKey),
   });
+}
+
+/** The server's plain reason for refusing a folder, without its technical prefix; other failures keep their message. @example <FieldError>{registrationProblem(create.error)}</FieldError> */
+export function registrationProblem(error: Error) {
+  const issue = isTRPCClientError<AppRouter>(error)
+    ? error.data?.resourceStateInvalid?.issues[0]
+    : undefined;
+  return issue?.message ?? error.message;
 }
 
 /** Forget a registration without deleting disk files. Success releases the view before registry/file refresh; failures retain it for retry. @example const forget = useForgetWorkspace(transport, closeTabs); forget.mutate(id); */

@@ -1,5 +1,5 @@
 import { renderWithToaster as render } from "@openchart/app/testing/test-utils";
-import { findErrorToast, testAppHost } from "@openchart/app/testing/test-utils";
+import { findErrorToast } from "@openchart/app/testing/test-utils";
 import { createQueryClient } from "@openchart/app/lib/react-query/react-query";
 // Purpose: Verify persisted Dashboard navigation and chat switching through the shared app shell.
 
@@ -576,7 +576,7 @@ function backend() {
   };
 }
 
-const appHost = testAppHost();
+const appHost = {};
 
 function renderWorkspace() {
   const queryClient = createQueryClient({

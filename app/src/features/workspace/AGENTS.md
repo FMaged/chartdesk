@@ -6,6 +6,7 @@
 - Dockview owns tabs and activation; identity is `{workspaceId, path}` in params
   and IDs. `openWorkspaceFile` serves tree and language jumps. Entries under dirty
   tabs never move; removal reads live dirty/saving flags.
+- `add-workspace-dialog.tsx` registers a typed folder path; the server checks it.
 - Toolbars: breadcrumb, `ToolbarControls` view switches, then `file-actions.tsx`.
   Editors register `save` in `saves` by panel id.
 - `viewers.ts` maps MIME, then path, to one viewer: text edits; other bytes show

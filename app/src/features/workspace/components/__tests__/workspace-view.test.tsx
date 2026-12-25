@@ -1,5 +1,5 @@
 import { renderWithToaster as render } from "@openchart/app/testing/test-utils";
-import { findErrorToast, testAppHost } from "@openchart/app/testing/test-utils";
+import { findErrorToast } from "@openchart/app/testing/test-utils";
 import { createQueryClient } from "@openchart/app/lib/react-query/react-query";
 /// <reference types="vitest/jsdom" />
 // Purpose: Verify the Workspace navigator, file actions and local draft protection across route/window exits.
@@ -34,6 +34,7 @@ const rpc = vi.hoisted(() => ({
       list: { query: vi.fn() },
       getDefault: { query: vi.fn() },
       forget: { mutate: vi.fn() },
+      register: { mutate: vi.fn() },
     },
   },
   workspace: {
@@ -198,7 +199,10 @@ function setup(
   ]);
   const aui = createRef<AssistantClient>();
   const context = AuiConfig({ modelContext: ModelContextClient() });
-  const appHost = testAppHost({ revealPath: vi.fn(async () => {}), ...host });
+  const appHost: AppHost = {
+    revealPath: vi.fn(async () => {}),
+    ...host,
+  };
   const view = render(
     <QueryClientProvider client={client}>
       <AppHostProvider value={appHost}>
@@ -562,6 +566,66 @@ test("newly registered workspaces join the switcher without changing the view or
   expect(router.state.location.pathname).toBe("/");
   expect(api.panels).toContain(dirtyPanel);
   expect(api.addPanel).toHaveBeenCalledOnce();
+});
+
+async function openAddWorkspace(user: ReturnType<typeof setup>["user"]) {
+  await user.click(
+    await screen.findByRole("button", { name: /^Browse workspace: / }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Add workspace…" }),
+  );
+  return screen.findByRole("dialog", { name: "Add workspace" });
+}
+
+test("a typed folder path is registered, then selected", async () => {
+  const { user } = setup();
+  const dialog = await openAddWorkspace(user);
+  const add = within(dialog).getByRole("button", { name: "Add workspace" });
+  expect(add).toBeDisabled();
+  rpc.resources.workspace.register.mutate.mockResolvedValue(researchWorkspace);
+  rpc.resources.workspace.list.query.mockResolvedValue({
+    items: [defaultWorkspace, researchWorkspace],
+    nextCursor: null,
+  });
+  await user.type(
+    within(dialog).getByRole("textbox", { name: "Folder path" }),
+    ` ${researchWorkspace.root} `,
+  );
+  await user.click(add);
+  expect(
+    await screen.findByRole("button", { name: "Browse workspace: research" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(
+    rpc.resources.workspace.register.mutate,
+  ).toHaveBeenCalledExactlyOnceWith({ root: researchWorkspace.root });
+});
+
+test("a refused folder keeps the dialog open with the reason, and cancel adds nothing", async () => {
+  const { user } = setup();
+  const register = rpc.resources.workspace.register.mutate;
+  register.mockRejectedValueOnce(
+    new Error("Workspace root must be a directory."),
+  );
+  let dialog = await openAddWorkspace(user);
+  await user.type(
+    within(dialog).getByRole("textbox", { name: "Folder path" }),
+    "/etc/hosts{Enter}",
+  );
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+    "Workspace root must be a directory.",
+  );
+  expect(
+    within(dialog).getByRole("textbox", { name: "Folder path" }),
+  ).toHaveValue("/etc/hosts");
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(register).toHaveBeenCalledOnce();
+  dialog = await openAddWorkspace(user);
+  expect(
+    within(dialog).getByRole("textbox", { name: "Folder path" }),
+  ).toHaveValue("");
 });
 
 test("failed creation keeps its draft until closing, then reopening starts a fresh form", async () => {

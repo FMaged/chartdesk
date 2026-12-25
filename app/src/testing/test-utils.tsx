@@ -1,7 +1,6 @@
 import type { ReactElement, PropsWithChildren } from "react";
 import type { RenderOptions } from "@testing-library/react";
 import { Toaster } from "@openchart/app/components/ui/sonner/sonner";
-import type { AppHost } from "@openchart/app/lib/host/host";
 // Purpose: Re-export Testing Library with the shared user-event helper for component tests.
 import {
   screen,
@@ -47,12 +46,4 @@ export function renderWithToaster(ui: ReactElement, options?: RenderOptions) {
       </>
     ),
   });
-}
-
-/** A browser host with a cancelled folder picker and no local file actions; override per test. @example <AppHostProvider value={testAppHost({ openPath })}> */
-export function testAppHost(overrides: Partial<AppHost> = {}): AppHost {
-  return {
-    pickDirectory: async () => null,
-    ...overrides,
-  };
 }

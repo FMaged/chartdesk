@@ -12,7 +12,6 @@ import type { DockviewReadyEvent } from "dockview-react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { workspaceWidget } from "@openchart/app/features/workspace/components/widget";
 import { AppHostProvider } from "@openchart/app/lib/host/host";
-import { testAppHost } from "@openchart/app/testing/test-utils";
 import type { AppTransport } from "@openchart/app/lib/transport/transport";
 import { UnsavedChangesProvider } from "@openchart/app/lib/unsaved-changes/unsaved-changes";
 import { WidgetContext } from "@openchart/app/lib/widget/widget";
@@ -115,7 +114,7 @@ test("opens requested files in its own placement once, including before mount an
   const mount = (router: ReturnType<typeof route>) =>
     render(
       <QueryClientProvider client={client}>
-        <AppHostProvider value={testAppHost()}>
+        <AppHostProvider value={{}}>
           <AuiProvider
             config={AuiConfig({ modelContext: ModelContextClient() })}
           >
