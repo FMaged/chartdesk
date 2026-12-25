@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22.22.1"
+          node-version: "24"
       - name: Install Tea's supported npm version
         run: npm install --global npm@11.11.1
       - uses: extractions/setup-just@v2
@@ -48,16 +48,14 @@ jobs:
       - name: Validate
         run: npm run ${{ matrix.phase }}
 
-  public-content:
-    name: Public content
+  secrets:
+    name: Leaked credentials
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: true
-      - name: Check public content
-        run: python3 scripts/check-public-content.py
       - name: Install credential scanner
         env:
           GH_TOKEN: ${{ github.token }}

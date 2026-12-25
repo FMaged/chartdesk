@@ -78,8 +78,8 @@ just check                     # Schema, lint, formatting, types, and tests
 just format-fix path/to/file    # Format only the files you changed
 ```
 
-Run `just check` before submitting a pull request. CI also checks public content
-and credentials. Keep internal plans, private research, local profiles, and
+Run `just check` before submitting a pull request. CI also scans for
+credentials. Keep internal plans, private research, local profiles, and
 credentials outside this repository. Use English for authored documentation and
 comments; real market identifiers and Unicode test cases retain their original
 text. Preserve human annotations as described in [AGENTS.md](../AGENTS.md).
